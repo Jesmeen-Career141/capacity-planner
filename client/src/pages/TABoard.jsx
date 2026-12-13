@@ -7,7 +7,7 @@ import { ChevronUp, ChevronDown, GripVertical, Pencil } from 'lucide-react';
 import { getPositions, assignPosition, setFlagOverride } from '../api/positions';
 import { getArchiveSnapshots, getArchiveSnapshot } from '../api/archive';
 import { getActiveTAs, reorderTAs } from '../api/tas';
-import { getWeeklyAllocationsBatch, updateWeeklyAllocationCell, setLeaveBulk } from '../api/weeklyAllocations';
+import { getWeeklyAllocationsBatch, updateWeeklyAllocationCell, updateWeeklyAllocationAddOns, setLeaveBulk } from '../api/weeklyAllocations';
 import './TABoard.css';
 import { useLiveRefresh } from '../hooks/useLiveRefresh';
 import { formatSalary } from '../utils/salaryFormatter';
@@ -16,6 +16,13 @@ import CompactEditPopover from '../components/CompactEditPopover';
 
 // ---- CONSTANTS ----
 const CARD_DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+const ARCHIVE_STATUSES = ['Placed', 'Lost', 'Hold'];
+const MAX_ADD_ONS_PER_DAY = 2;
+const WORK_VIEWS = [
+  { key: 'both', label: 'Both' },
+  { key: 'main', label: '100% only' },
+  { key: 'addOn', label: 'Add-ons only' },
+];
 const DAY_LABELS = { mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat: 'Sat', sun: 'Sun' };
 
 
@@ -387,11 +394,12 @@ function LeaveModal({ tas, onClose, onSave, saving }) {
   );
 }
 
-// ---- PositionPool (unchanged) ----
+// ---- PositionPool (archived positions are hidden) ----
 function PositionPool({ positions, onPositionClick }) {
   const [searchTerm, setSearchTerm] = useState('');
 
   const filtered = positions.filter(p => {
+    if (ARCHIVE_STATUSES.includes(p.status)) return false;
     const term = searchTerm.toLowerCase();
     return (
       p.position?.toLowerCase().includes(term) ||
@@ -538,8 +546,55 @@ function PackageTooltip({ anchorRef, visible, salary, packageRange, clientName, 
   );
 }
 
+// ---- AddOnChip: slim red-bordered chip for light extra sourcing on a position ----
+function AddOnChip({ position, moreCount = 0, onClick, isCellOpen }) {
+  const chipRef = useRef(null);
+  const timerRef = useRef(null);
+  const [tooltipVisible, setTooltipVisible] = useState(false);
+
+  useEffect(() => () => clearTimeout(timerRef.current), []);
+
+  const showTooltip = () => {
+    clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => setTooltipVisible(true), 220);
+  };
+  const hideTooltip = () => {
+    clearTimeout(timerRef.current);
+    setTooltipVisible(false);
+  };
+
+  const name = `${position.client?.clientName || '—'} — ${position.position}`;
+
+  return (
+    <>
+      <button
+        ref={chipRef}
+        type="button"
+        className="addon-chip"
+        onClick={onClick}
+        onMouseEnter={showTooltip}
+        onMouseLeave={hideTooltip}
+        onFocus={showTooltip}
+        onBlur={hideTooltip}
+        aria-label={`Add-on: ${name}${moreCount > 0 ? `, and ${moreCount} more` : ''}`}
+      >
+        <span className="addon-chip-text">+ {name}</span>
+        {moreCount > 0 && <span className="addon-chip-more">+{moreCount} more</span>}
+      </button>
+      <PackageTooltip
+        anchorRef={chipRef}
+        visible={tooltipVisible && !isCellOpen}
+        salary={position.salary}
+        packageRange={position.packageRange}
+        clientName={position.client?.clientName}
+        positionTitle={position.position}
+      />
+    </>
+  );
+}
+
 // ---- GridCell (with hover state + leave/holiday + dual position slot + calendar date support) ----
-function GridCell({ dayCell, positions, isOpen, onToggle, onSelect, onSetLeave, dateShort, inMonth = true }) {
+function GridCell({ dayCell, positions, isOpen, onToggle, onSelect, onSetLeave, dateShort, inMonth = true, workView = 'both', recentPositionIds = [] }) {
   const [searchTerm, setSearchTerm] = useState('');
   const [activeSlot, setActiveSlot] = useState(1);
   const [tooltip1Visible, setTooltip1Visible] = useState(false);
@@ -552,7 +607,17 @@ function GridCell({ dayCell, positions, isOpen, onToggle, onSelect, onSetLeave, 
 
   const position = inMonth ? (dayCell?.position || null) : null;
   const position2 = inMonth ? (dayCell?.position2 || null) : null;
+  const addOns = inMonth ? (dayCell?.addOns || []) : [];
   const leave = inMonth && dayCell?.leave?.type ? dayCell.leave : null;
+
+  const isAddOnTab = activeSlot === 'addOn';
+  const showMain = workView !== 'addOn';
+  const visibleAddOns = workView === 'main' ? [] : addOns;
+
+  const openOnSlot = (slot) => {
+    setActiveSlot(slot);
+    onToggle();
+  };
 
   // Reset activeSlot & search when popover closes or when position 1 becomes empty
   useEffect(() => {
@@ -561,7 +626,7 @@ function GridCell({ dayCell, positions, isOpen, onToggle, onSelect, onSetLeave, 
       setSearchTerm('');
     } else {
       if (!position) {
-        setActiveSlot(1);
+        setActiveSlot(slot => (slot === 2 ? 1 : slot));
       }
     }
   }, [isOpen, position]);
@@ -592,14 +657,32 @@ function GridCell({ dayCell, positions, isOpen, onToggle, onSelect, onSetLeave, 
     clearTimeout(tooltip2TimerRef.current);
   }, []);
 
-  const otherSlotPos = activeSlot === 1 ? position2 : position;
   const currentSlotPos = activeSlot === 1 ? position : position2;
-  const otherSlotPosId = otherSlotPos?._id;
+  const addOnIds = addOns.map(p => p._id);
+  const noneSelected = isAddOnTab ? addOnIds.length === 0 : !currentSlotPos;
+  const addOnLimitReached = addOnIds.length >= MAX_ADD_ONS_PER_DAY;
 
+  // A position can only be used once per day, so hide the ones used in the other tabs
+  const usedElsewhereKey = [
+    activeSlot !== 1 && position?._id,
+    activeSlot !== 2 && position2?._id,
+    ...(isAddOnTab ? [] : addOnIds),
+  ].filter(Boolean).join(',');
+
+  const selectedKey = [
+    !isAddOnTab && currentSlotPos?._id,
+    ...(isAddOnTab ? addOnIds : []),
+  ].filter(Boolean).join(',');
+
+  // Archived positions are hidden, unless already set on this day (so they can still be seen and removed)
   const availablePositions = useMemo(() => {
     if (!isOpen) return [];
-    return positions.filter(p => !otherSlotPosId || p._id !== otherSlotPosId);
-  }, [isOpen, positions, otherSlotPosId]);
+    const used = new Set(usedElsewhereKey.split(','));
+    const selected = new Set(selectedKey.split(','));
+    return positions.filter(p =>
+      !used.has(p._id) && (!ARCHIVE_STATUSES.includes(p.status) || selected.has(p._id))
+    );
+  }, [isOpen, positions, usedElsewhereKey, selectedKey]);
 
   const sorted = useMemo(() => {
     if (!isOpen) return [];
@@ -616,6 +699,37 @@ function GridCell({ dayCell, positions, isOpen, onToggle, onSelect, onSetLeave, 
       return (a.position || '').localeCompare(b.position || '');
     });
   }, [isOpen, searchTerm, availablePositions]);
+
+  // Add-on tab lists positions this TA recently worked on at 100% first
+  const recentOptions = isAddOnTab
+    ? recentPositionIds.map(id => sorted.find(p => p._id === id)).filter(Boolean)
+    : [];
+  const otherOptions = recentOptions.length > 0
+    ? sorted.filter(p => !recentPositionIds.includes(p._id))
+    : sorted;
+
+  const renderOption = (p) => {
+    const selected = isAddOnTab ? addOnIds.includes(p._id) : currentSlotPos?._id === p._id;
+    return (
+      <button
+        type="button"
+        className={`cell-popover-option${selected ? ' cell-popover-option--selected' : ''}`}
+        key={p._id}
+        disabled={isAddOnTab && addOnLimitReached && !selected}
+        onClick={() => onSelect(p._id, activeSlot, isAddOnTab && selected ? 'remove' : 'add')}
+      >
+        <span className="cpo-check">{selected && <CheckIcon />}</span>
+        <span className="cpo-text cpo-text--position-item">
+          <span className="cpo-top-row">
+            <span className={`cpo-level cpo-level--${p.pLevel}`}>{p.pLevel}</span>
+            <span className="cpo-sep" aria-hidden="true">|</span>
+            <span className="cpo-client">{p.client?.clientName || '—'}</span>
+          </span>
+          <span className="cpo-position">{p.position}</span>
+        </span>
+      </button>
+    );
+  };
 
   // Out-of-month boundary cell: render muted non-editable cell so adjacent month assignments never bleed across months
   if (!inMonth) {
@@ -656,78 +770,94 @@ function GridCell({ dayCell, positions, isOpen, onToggle, onSelect, onSetLeave, 
   return (
     <div className="grid-cell-wrap">
       <span className="grid-cell-date-badge">{dateShort}</span>
-      {position && position2 ? (
-        <div className="grid-pill-split" ref={triggerRef}>
+      <div className="grid-cell-stack" ref={triggerRef}>
+        {showMain && position && position2 ? (
+          <div className="grid-pill-split">
+            <button
+              ref={half1Ref}
+              className="grid-pill"
+              style={roleChipStyle(position.position)}
+              onClick={onToggle}
+              onMouseEnter={showTooltip1}
+              onMouseLeave={hideTooltip1}
+              onFocus={showTooltip1}
+              onBlur={hideTooltip1}
+            >
+              {position.client?.clientName || '—'} — {position.position}
+            </button>
+            <PackageTooltip
+              anchorRef={half1Ref}
+              visible={tooltip1Visible && !isOpen}
+              salary={position.salary}
+              packageRange={position.packageRange}
+              clientName={position.client?.clientName}
+              positionTitle={position.position}
+            />
+            <button
+              ref={half2Ref}
+              className="grid-pill"
+              style={roleChipStyle(position2.position)}
+              onClick={onToggle}
+              onMouseEnter={showTooltip2}
+              onMouseLeave={hideTooltip2}
+              onFocus={showTooltip2}
+              onBlur={hideTooltip2}
+            >
+              {position2.client?.clientName || '—'} — {position2.position}
+            </button>
+            <PackageTooltip
+              anchorRef={half2Ref}
+              visible={tooltip2Visible && !isOpen}
+              salary={position2.salary}
+              packageRange={position2.packageRange}
+              clientName={position2.client?.clientName}
+              positionTitle={position2.position}
+            />
+          </div>
+        ) : showMain && position ? (
+          <>
+            <button
+              ref={half1Ref}
+              className="grid-pill"
+              style={roleChipStyle(position.position)}
+              onClick={onToggle}
+              onMouseEnter={showTooltip1}
+              onMouseLeave={hideTooltip1}
+              onFocus={showTooltip1}
+              onBlur={hideTooltip1}
+              aria-describedby="pkg-tooltip"
+            >
+              {position.client?.clientName || '—'} — {position.position}
+            </button>
+            <PackageTooltip
+              anchorRef={half1Ref}
+              visible={tooltip1Visible && !isOpen}
+              salary={position.salary}
+              packageRange={position.packageRange}
+              clientName={position.client?.clientName}
+              positionTitle={position.position}
+            />
+          </>
+        ) : visibleAddOns.length === 0 ? (
           <button
-            ref={half1Ref}
-            className="grid-pill"
-            style={roleChipStyle(position.position)}
-            onClick={onToggle}
-            onMouseEnter={showTooltip1}
-            onMouseLeave={hideTooltip1}
-            onFocus={showTooltip1}
-            onBlur={hideTooltip1}
+            className="grid-pill grid-pill-empty"
+            onClick={() => openOnSlot(workView === 'addOn' ? 'addOn' : 1)}
           >
-            {position.client?.clientName || '—'} — {position.position}
+            + Assign
           </button>
-          <PackageTooltip
-            anchorRef={half1Ref}
-            visible={tooltip1Visible && !isOpen}
-            salary={position.salary}
-            packageRange={position.packageRange}
-            clientName={position.client?.clientName}
-            positionTitle={position.position}
+        ) : null}
+        {visibleAddOns.length > 0 && (
+          workView === 'addOn' ? visibleAddOns : visibleAddOns.slice(0, 1)
+        ).map(p => (
+          <AddOnChip
+            key={p._id}
+            position={p}
+            moreCount={workView === 'addOn' ? 0 : visibleAddOns.length - 1}
+            onClick={() => openOnSlot('addOn')}
+            isCellOpen={isOpen}
           />
-          <button
-            ref={half2Ref}
-            className="grid-pill"
-            style={roleChipStyle(position2.position)}
-            onClick={onToggle}
-            onMouseEnter={showTooltip2}
-            onMouseLeave={hideTooltip2}
-            onFocus={showTooltip2}
-            onBlur={hideTooltip2}
-          >
-            {position2.client?.clientName || '—'} — {position2.position}
-          </button>
-          <PackageTooltip
-            anchorRef={half2Ref}
-            visible={tooltip2Visible && !isOpen}
-            salary={position2.salary}
-            packageRange={position2.packageRange}
-            clientName={position2.client?.clientName}
-            positionTitle={position2.position}
-          />
-        </div>
-      ) : position ? (
-        <>
-          <button
-            ref={triggerRef}
-            className="grid-pill"
-            style={roleChipStyle(position.position)}
-            onClick={onToggle}
-            onMouseEnter={showTooltip1}
-            onMouseLeave={hideTooltip1}
-            onFocus={showTooltip1}
-            onBlur={hideTooltip1}
-            aria-describedby="pkg-tooltip"
-          >
-            {position.client?.clientName || '—'} — {position.position}
-          </button>
-          <PackageTooltip
-            anchorRef={triggerRef}
-            visible={tooltip1Visible && !isOpen}
-            salary={position.salary}
-            packageRange={position.packageRange}
-            clientName={position.client?.clientName}
-            positionTitle={position.position}
-          />
-        </>
-      ) : (
-        <button ref={triggerRef} className="grid-pill grid-pill-empty" onClick={() => { onToggle(); }}>
-          + Assign
-        </button>
-      )}
+        ))}
+      </div>
       {isOpen && (
         <Popover anchorRef={triggerRef} isOpen={isOpen} onClose={onToggle}>
           <div className="popover-sticky-top">
@@ -747,6 +877,13 @@ function GridCell({ dayCell, positions, isOpen, onToggle, onSelect, onSetLeave, 
               >
                 Position 2
               </button>
+              <button
+                type="button"
+                className={`slot-tab slot-tab--addon${isAddOnTab ? ' slot-tab--active' : ''}`}
+                onClick={() => setActiveSlot('addOn')}
+              >
+                Add-on{addOns.length > 0 ? ` (${addOns.length})` : ''}
+              </button>
             </div>
             <div className="popover-search">
               <input
@@ -759,35 +896,25 @@ function GridCell({ dayCell, positions, isOpen, onToggle, onSelect, onSetLeave, 
             </div>
           </div>
           <div className="popover-scroll-list">
+            {isAddOnTab && addOnLimitReached && (
+              <div className="popover-hint">Up to {MAX_ADD_ONS_PER_DAY} add-ons per day. Click a selected one to remove it.</div>
+            )}
             <button
               type="button"
-              className={`cell-popover-option cell-popover-option--none${!currentSlotPos ? ' cell-popover-option--selected' : ''}`}
-              onClick={() => onSelect(null, activeSlot)}
+              className={`cell-popover-option cell-popover-option--none${noneSelected ? ' cell-popover-option--selected' : ''}`}
+              onClick={() => onSelect(null, activeSlot, 'clear')}
             >
-              <span className="cpo-check">{!currentSlotPos && <CheckIcon />}</span>
+              <span className="cpo-check">{noneSelected && <CheckIcon />}</span>
               <span className="cpo-text cpo-text--muted">— None —</span>
             </button>
-            {sorted.map(p => {
-              const selected = currentSlotPos?._id === p._id;
-              return (
-                <button
-                  type="button"
-                  className={`cell-popover-option${selected ? ' cell-popover-option--selected' : ''}`}
-                  key={p._id}
-                  onClick={() => onSelect(p._id, activeSlot)}
-                >
-                  <span className="cpo-check">{selected && <CheckIcon />}</span>
-                  <span className="cpo-text cpo-text--position-item">
-                    <span className="cpo-top-row">
-                      <span className={`cpo-level cpo-level--${p.pLevel}`}>{p.pLevel}</span>
-                      <span className="cpo-sep" aria-hidden="true">|</span>
-                      <span className="cpo-client">{p.client?.clientName || '—'}</span>
-                    </span>
-                    <span className="cpo-position">{p.position}</span>
-                  </span>
-                </button>
-              );
-            })}
+            {recentOptions.length > 0 && (
+              <>
+                <div className="popover-group-label">Recently worked on at 100%</div>
+                {recentOptions.map(renderOption)}
+                {otherOptions.length > 0 && <div className="popover-group-label">Other positions</div>}
+              </>
+            )}
+            {otherOptions.map(renderOption)}
             {sorted.length === 0 && (
               <div className="popover-empty">No positions available</div>
             )}
@@ -836,6 +963,22 @@ function TACard({
   cardRef
 }) {
   const initials = ta.name?.[0]?.toUpperCase() || '?';
+  const [workView, setWorkView] = useState('both');
+
+  // 100% positions this TA had on or before a date in the loaded month, most recent first
+  const getRecentPositionIds = (beforeDate) => {
+    const ids = new Set();
+    [...displayWeeks].reverse().forEach(w => {
+      [...CARD_DAYS].reverse().forEach(d => {
+        if (getDayUTCDate(w.weekStart, d) > beforeDate) return;
+        const cell = getCell(ta._id, w.weekStart, d);
+        if (cell?.position?._id) ids.add(cell.position._id);
+        if (cell?.position2?._id) ids.add(cell.position2._id);
+      });
+    });
+    return [...ids];
+  };
+
   const cardClassName = [
     'ta-card',
     isDragging ? 'ta-card--dragging' : '',
@@ -891,6 +1034,19 @@ function TACard({
         </div>
         <div className="ta-avatar">{initials}</div>
         <p className="ta-name">{ta.name}</p>
+        <div className="work-view-switch" role="group" aria-label={`Work shown for ${ta.name}`}>
+          {WORK_VIEWS.map(v => (
+            <button
+              key={v.key}
+              type="button"
+              className={`work-view-btn${workView === v.key ? ' work-view-btn--active' : ''}`}
+              aria-pressed={workView === v.key}
+              onClick={() => setWorkView(v.key)}
+            >
+              {v.label}
+            </button>
+          ))}
+        </div>
         <span className="ta-workload-badge" title="Currently assigned open positions">
           {workloadCount} active
         </span>
@@ -938,7 +1094,9 @@ function TACard({
                       onToggle={() => {
                         if (inMonth) onCellToggle(cellKey);
                       }}
-                      onSelect={(newId, slot) => onSelectCell(ta._id, w.weekStart, day, newId, slot)}
+                      onSelect={(newId, slot, addOnAction) => onSelectCell(ta._id, w.weekStart, day, newId, slot, addOnAction)}
+                      workView={workView}
+                      recentPositionIds={openCellKey === cellKey ? getRecentPositionIds(cellDate) : undefined}
                       onSetLeave={(leaveType) => onSetCellLeave(ta._id, w.weekStart, day, leaveType)}
                       weekStart={w.weekStart}
                       taId={ta._id}
@@ -959,7 +1117,6 @@ function TACard({
 
 
 // ---- 4-Panel Action Board (Phase 3) ----
-const ARCHIVE_STATUSES = ['Placed', 'Lost', 'Hold'];
 
 const ACTION_FILTER_OPTIONS = [
   { key: 'followUp', label: 'Follow Up', pillClass: 'ab-filter-pill--followUp' },
@@ -1441,8 +1598,10 @@ function TABoard() {
 
   // ---- Mutations ----
   const updateCellMutation = useMutation({
-    mutationFn: ({ taId, weekStart, day, positionId, slot, leaveType }) =>
-      updateWeeklyAllocationCell(taId, weekStart, { day, positionId, slot, leaveType }),
+    mutationFn: ({ taId, weekStart, day, positionId, slot, leaveType, addOnAction }) =>
+      slot === 'addOn'
+        ? updateWeeklyAllocationAddOns(taId, weekStart, { day, positionId, addOnAction })
+        : updateWeeklyAllocationCell(taId, weekStart, { day, positionId, slot, leaveType }),
     onSuccess: () => {
       queryClient.invalidateQueries(['weeklyAllocations', selectedMonthIdx]);
     },
@@ -1503,8 +1662,11 @@ function TABoard() {
   );
 
   // ---- Handlers ----
-  const handleCellSelect = async (taId, weekStart, day, newPositionId, slot = 1) => {
+  const handleCellSelect = async (taId, weekStart, day, newPositionId, slot = 1, addOnAction) => {
     const newPosObj = newPositionId ? byId[newPositionId] : null;
+
+    // Drop any in-flight refetch so its older data cannot overwrite this edit
+    queryClient.cancelQueries({ queryKey: ['weeklyAllocations', selectedMonthIdx] });
 
     // Optimistic update – use matching query key for instant UI update
     queryClient.setQueriesData({ queryKey: ['weeklyAllocations', selectedMonthIdx] }, old => {
@@ -1516,8 +1678,13 @@ function TABoard() {
           const currentDayCell = row.days?.[day] || {};
           let nextPosition = currentDayCell.position || null;
           let nextPosition2 = currentDayCell.position2 || null;
+          let nextAddOns = currentDayCell.addOns || [];
 
-          if (slot === 2) {
+          if (slot === 'addOn') {
+            if (addOnAction === 'clear') nextAddOns = [];
+            else if (addOnAction === 'remove') nextAddOns = nextAddOns.filter(p => p._id !== newPositionId);
+            else if (newPosObj) nextAddOns = [...nextAddOns, newPosObj];
+          } else if (slot === 2) {
             nextPosition2 = newPosObj;
           } else {
             // slot 1
@@ -1538,6 +1705,7 @@ function TABoard() {
                 ...currentDayCell,
                 position: nextPosition,
                 position2: nextPosition2,
+                addOns: nextAddOns,
               },
             },
           };
@@ -1554,10 +1722,16 @@ function TABoard() {
         day,
         positionId: newPositionId || null,
         slot,
+        addOnAction: slot === 'addOn' ? addOnAction : undefined,
       });
     } catch (err) {
       queryClient.invalidateQueries(['weeklyAllocations']);
-      alert(err.response?.data?.error || 'Failed to update cell');
+      alert(
+        err.response?.data?.error ||
+        (slot === 'addOn' && err.response?.status === 404
+          ? 'Add-on not saved: the server needs to be restarted or updated first.'
+          : 'Failed to update cell')
+      );
     }
   };
 
@@ -1579,6 +1753,7 @@ function TABoard() {
                 leave: leaveType ? { type: leaveType } : null,
                 position: leaveType ? null : currentDayCell.position,
                 position2: leaveType ? null : currentDayCell.position2,
+                addOns: leaveType ? [] : currentDayCell.addOns,
               },
             },
           };

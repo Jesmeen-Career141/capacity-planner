@@ -12,6 +12,10 @@ export const getWeeklyAllocationsBatch = (startDate, endDate, timestamp) =>
 export const updateWeeklyAllocationCell = (taId, weekStart, body) =>
   api.put(`/weekly-allocations/${taId}/${weekStart}`, body);
 
+// Add-ons have their own route; addOnAction is 'add' | 'remove' | 'clear'
+export const updateWeeklyAllocationAddOns = (taId, weekStart, body) =>
+  api.put(`/weekly-allocations/${taId}/${weekStart}/add-ons`, body);
+
 export const autofillWeek = (weekStart, weekEnd) =>
   api.post('/weekly-allocations/autofill', { weekStart, weekEnd });
 
