@@ -2105,4 +2105,118 @@
   padding: 6px;
   box-sizing: border-box;
 }
-
+
+
+/* ==========================================================
+   Add-ons: light extra sourcing shown under the 100% position
+========================================================== */
+.grid-cell-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.addon-chip {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 4px 8px;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  text-align: left;
+  color: #166534;
+  background: #f4fce8;
+  border: 1.5px solid var(--flag-red);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.addon-chip:hover {
+  background: #e9f8d3;
+}
+
+.addon-chip:focus-visible,
+.work-view-btn:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+}
+
+.addon-chip-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.addon-chip-more {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  color: #b02a2a;
+}
+
+.slot-tab--addon.slot-tab--active {
+  background: #f4fce8;
+  color: #166534;
+  border: 1px solid var(--flag-red);
+}
+
+.popover-group-label,
+.popover-hint {
+  flex-shrink: 0;
+  padding: 8px 10px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+}
+
+.cell-popover-option:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Both / 100% only / Add-ons only switch in each TA card header */
+.work-view-switch {
+  display: inline-flex;
+  margin-left: auto;
+  padding: 3px;
+  gap: 2px;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+}
+
+.work-view-switch + .ta-workload-badge {
+  margin-left: 0;
+}
+
+.work-view-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+  padding: 5px 12px;
+  border-radius: 999px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.work-view-btn--active {
+  background: var(--color-primary);
+  color: #fff;
+}
+
+@media (max-width: 720px) {
+  .ta-card-header { flex-wrap: wrap; }
+  .work-view-switch { order: 5; margin-left: 0; }
+  .work-view-switch + .ta-workload-badge { margin-left: auto; }
+}

@@ -22,7 +22,11 @@ const defaultDays = {
 
 const DAY_KEYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 
-const POPULATE_POSITION_PATHS = 'days.mon.position days.mon.position2 days.tue.position days.tue.position2 days.wed.position days.wed.position2 days.thu.position days.thu.position2 days.fri.position days.fri.position2 days.sat.position days.sat.position2 days.sun.position days.sun.position2';
+const MAX_ADD_ONS_PER_DAY = 2;
+
+const POPULATE_POSITION_PATHS = DAY_KEYS
+  .flatMap(d => [`days.${d}.position`, `days.${d}.position2`, `days.${d}.addOns`])
+  .join(' ');
 
 // ---- UTC‑based helpers ----
 function getMondayOfWeek(date) {
@@ -200,11 +204,12 @@ async function getGridBatch(req, res) {
   }
 }
 
-// ---- updateCell: supports slot 1 & slot 2 position assignment AND leave/holiday ----
+// ---- updateCell: supports slot 1 & slot 2 position assignment, add-ons AND leave/holiday ----
+// Add-ons come in through updateAddOns (slot = 'addOn')
 async function updateCell(req, res) {
   try {
     const { taId, weekStart } = req.params;
-    const { day, positionId, leaveType, slot = 1 } = req.body;
+    const { day, positionId, leaveType, slot = 1, addOnAction = 'add' } = req.body;
 
     if (!day) {
       return res.status(400).json({ error: 'day is required in the body' });
@@ -230,19 +235,54 @@ async function updateCell(req, res) {
     const currentCell = existingDoc.days?.[day] || {};
     const currentPos1 = currentCell.position ? currentCell.position.toString() : null;
     const currentPos2 = currentCell.position2 ? currentCell.position2.toString() : null;
+    const currentAddOns = (currentCell.addOns || []).map(id => id.toString());
     const targetPosId = positionId ? positionId.toString() : null;
 
-    const updateObj = { [`days.${day}.isAutoFilled`]: false };
+    const isAddOn = leaveType === undefined && slot === 'addOn';
+
+    // Changing an add-on must not affect whether the 100% position was auto-filled
+    const updateObj = isAddOn ? {} : { [`days.${day}.isAutoFilled`]: false };
 
     if (leaveType !== undefined) {
       if (leaveType) {
         updateObj[`days.${day}.leave`] = { type: leaveType, setAt: new Date() };
         updateObj[`days.${day}.position`] = null;
         updateObj[`days.${day}.position2`] = null;
+        updateObj[`days.${day}.addOns`] = [];
       } else {
         updateObj[`days.${day}.leave`] = null;
       }
+    } else if (isAddOn) {
+      if (!['add', 'remove', 'clear'].includes(addOnAction)) {
+        return res.status(400).json({ error: 'Invalid addOnAction. Must be add, remove or clear.' });
+      }
+      if (addOnAction !== 'clear' && !targetPosId) {
+        return res.status(400).json({ error: 'positionId is required for an add-on.' });
+      }
+
+      if (addOnAction === 'clear') {
+        updateObj[`days.${day}.addOns`] = [];
+      } else if (addOnAction === 'remove') {
+        updateObj[`days.${day}.addOns`] = currentAddOns.filter(id => id !== targetPosId);
+      } else {
+        if (currentCell.leave?.type) {
+          return res.status(400).json({ error: 'Cannot add an add-on on a leave or holiday.' });
+        }
+        if (targetPosId === currentPos1 || targetPosId === currentPos2) {
+          return res.status(400).json({ error: 'This position is already assigned as 100% work on this day.' });
+        }
+        if (currentAddOns.includes(targetPosId)) {
+          return res.status(400).json({ error: 'This position is already an add-on on this day.' });
+        }
+        if (currentAddOns.length >= MAX_ADD_ONS_PER_DAY) {
+          return res.status(400).json({ error: `A day can have up to ${MAX_ADD_ONS_PER_DAY} add-ons.` });
+        }
+        updateObj[`days.${day}.addOns`] = [...currentAddOns, targetPosId];
+      }
     } else {
+      if (targetPosId && currentAddOns.includes(targetPosId)) {
+        return res.status(400).json({ error: 'This position is already an add-on on this day. Remove the add-on first.' });
+      }
       if (targetSlot === 2) {
         if (!currentPos1) {
           return res.status(400).json({ error: 'Assign the first position before adding a second one.' });
@@ -297,6 +337,15 @@ async function updateCell(req, res) {
   }
 }
 
+// ---- updateAddOns: addOnAction 'add' | 'remove' (positionId required) | 'clear' ----
+// Separate route so a server without add-on support returns 404 instead of
+// saving the add-on over the day's 100% position.
+function updateAddOns(req, res) {
+  const { day, positionId, addOnAction } = req.body || {};
+  req.body = { day, positionId, addOnAction, slot: 'addOn' };
+  return updateCell(req, res);
+}
+
 // ---- autofillWeek — skips days marked on leave/holiday ----
 async function autofillWeek(req, res) {
   try {
@@ -345,6 +394,7 @@ async function autofillWeek(req, res) {
         for (const d of daysList) {
           const dayCell = allocation.days[d];
           if (dayCell.leave?.type) continue;
+          if ((dayCell.addOns || []).some(id => String(id) === String(posId))) continue;
 
           if (dayCell.position === null || dayCell.isAutoFilled === true) {
             if (String(dayCell.position) !== String(posId)) {
@@ -436,6 +486,7 @@ async function setLeaveBulk(req, res) {
             if (leaveType) {
               setObj[`days.${d}.position`] = null;
               setObj[`days.${d}.position2`] = null;
+              setObj[`days.${d}.addOns`] = [];
             }
           } else {
             setOnInsertObj[`days.${d}`] = { position: null, position2: null, isAutoFilled: false };
@@ -470,6 +521,7 @@ module.exports = {
   getGridForWeek,
   getGridBatch,
   updateCell,
+  updateAddOns,
   autofillWeek,
   setLeaveBulk
 };

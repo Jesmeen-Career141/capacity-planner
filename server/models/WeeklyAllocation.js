@@ -11,6 +11,11 @@ const dayAllocationSchema = new mongoose.Schema({
     ref: 'Position',
     default: null
   },
+  // Add-ons: light extra sourcing on top of (or without) the day's 100% positions
+  addOns: [{
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Position'
+  }],
   isAutoFilled: {
     type: Boolean,
     default: false
