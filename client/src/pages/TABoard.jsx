@@ -1,5 +1,5 @@
 import { useState, useCallback, useRef, useLayoutEffect, useMemo, useEffect } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -944,6 +944,8 @@ function TACard({
   onCellToggle,
   onSelectCell,
   onSetCellLeave,
+  workView,
+  onWorkViewChange,
   workloadCount,
   onMoveUp,
   onMoveDown,
@@ -963,7 +965,6 @@ function TACard({
   cardRef
 }) {
   const initials = ta.name?.[0]?.toUpperCase() || '?';
-  const [workView, setWorkView] = useState('both');
 
   // 100% positions this TA had on or before a date in the loaded month, most recent first
   const getRecentPositionIds = (beforeDate) => {
@@ -1034,14 +1035,14 @@ function TACard({
         </div>
         <div className="ta-avatar">{initials}</div>
         <p className="ta-name">{ta.name}</p>
-        <div className="work-view-switch" role="group" aria-label={`Work shown for ${ta.name}`}>
+        <div className="work-view-switch" role="group" aria-label="Work shown on all boards">
           {WORK_VIEWS.map(v => (
             <button
               key={v.key}
               type="button"
               className={`work-view-btn${workView === v.key ? ' work-view-btn--active' : ''}`}
               aria-pressed={workView === v.key}
-              onClick={() => setWorkView(v.key)}
+              onClick={e => onWorkViewChange(v.key, e.currentTarget)}
             >
               {v.label}
             </button>
@@ -1511,6 +1512,7 @@ function TABoard() {
   const [poolModalPosition, setPoolModalPosition] = useState(null);
   const [carriedForward, setCarriedForward] = useState(0);
   const [leaveModalOpen, setLeaveModalOpen] = useState(false);
+  const [workView, setWorkView] = useState('both'); // shared by every TA card
 
   const selectedMonth = MONTH_OPTIONS[selectedMonthIdx];
   const displayWeeks = getMonthWeeks(selectedMonth.year, selectedMonth.monthIndex);
@@ -1526,6 +1528,7 @@ function TABoard() {
     queryKey: ['positions'],
     queryFn: () => getPositions().then(res => res.data),
     staleTime: 5 * 60 * 1000,
+    refetchOnMount: 'always', // live updates are missed while on other pages
   });
 
   const {
@@ -1844,6 +1847,17 @@ function TABoard() {
 
     scrollAnimRef.current = requestAnimationFrame(step);
   }, [getScrollContainer]);
+
+  // Switch the view on every board. Boards above can change height, so keep the clicked one in place.
+  const handleWorkViewChange = (view, clickedEl) => {
+    const topBefore = clickedEl.getBoundingClientRect().top;
+    flushSync(() => {
+      setOpenCellKey(null);
+      setWorkView(view);
+    });
+    const shift = clickedEl.getBoundingClientRect().top - topBefore;
+    if (shift !== 0) getScrollContainer().scrollBy({ top: shift, behavior: 'instant' });
+  };
 
   const updateAutoScrollSpeed = useCallback((clientY) => {
     const container = getScrollContainer();
@@ -2305,6 +2319,8 @@ function TABoard() {
                     }
                     onSelectCell={handleCellSelect}
                     onSetCellLeave={handleCellSetLeave}
+                    workView={workView}
+                    onWorkViewChange={handleWorkViewChange}
                     navigate={navigate}
                     workloadCount={workloadByTA[ta._id] ?? 0}
                     onMoveUp={() => handleMoveTA(index, -1)}

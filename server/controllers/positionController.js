@@ -235,6 +235,7 @@ async function createPosition(req, res) {
       remarks
     });
 
+    liveEvents.emit('positions:changed');
     res.status(201).json(newPosition);
   } catch (err) {
     res.status(500).json({ error: err.message });
