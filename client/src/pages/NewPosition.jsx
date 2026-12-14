@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import { createPosition, getPositions } from '../api/positions';
 import { getClients } from '../api/clients';
 import { getActiveTAs } from '../api/tas';
@@ -8,6 +9,7 @@ import './NewPosition.css';
 
 function NewPosition() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [loading, setLoading] = useState(false);
   const [loadingId, setLoadingId] = useState(true);
   const [clients, setClients] = useState([]);
@@ -131,6 +133,8 @@ function NewPosition() {
         // completionPercent is intentionally omitted
       };
       await createPosition(payload);
+      // Every cached position list is now out of date, including the TA Board's
+      queryClient.invalidateQueries({ queryKey: ['positions'] });
       navigate('/positions');
     } catch (err) {
       const msg = err.response?.data?.error || 'Failed to create position';
