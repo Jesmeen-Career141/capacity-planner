@@ -1,0 +1,63 @@
+.cv-top { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 10px; }
+.sets { flex: 1; min-width: 0; }
+.sets-row { display: flex; gap: 6px; overflow-x: auto; padding: 2px; }
+.sets-row button { display: inline-flex; flex: none; align-items: center; gap: 7px; min-height: 34px; padding: 5px 12px; border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-surface); color: var(--color-text); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; }
+.sets-row button:hover { border-color: var(--color-primary); }
+.sets-row button[aria-pressed=true] { background: var(--color-primary); border-color: var(--color-primary); color: #fff; }
+.sets-row .sets-new { position: sticky; right: 0; box-shadow: 0 0 0 6px var(--color-surface); border-style: dashed; border-color: var(--color-primary); color: var(--color-primary); }
+.sets-detail.shares { margin: 8px 0 0; padding: 6px 12px; }
+.sets-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; font-size: 13.5px; color: var(--color-text-muted); }
+.sets-facts b { color: var(--color-text); }
+.sets-facts .shares-buttons { margin-left: auto; }
+
+.cv-menu { position: relative; flex: none; }
+.cv-menu summary { display: grid; place-items: center; width: 36px; height: 36px; border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-surface); color: var(--color-text-muted); list-style: none; cursor: pointer; }
+.cv-menu summary::-webkit-details-marker { display: none; }
+.cv-menu > div { position: absolute; right: 0; top: 42px; z-index: 30; display: grid; gap: 2px; width: 230px; padding: 8px; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-surface); box-shadow: var(--shadow-lift); }
+.cv-menu > div button { min-height: 36px; padding: 6px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--color-text); font: inherit; font-size: 14px; font-weight: 600; text-align: left; cursor: pointer; }
+.cv-menu > div button:hover { background: var(--color-tint); }
+.cv-menu label { display: grid; gap: 4px; padding: 4px 10px 8px; font-size: 13px; font-weight: 600; }
+.cv-menu select { min-height: 34px; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface); font: inherit; }
+
+.cands { border: 1px solid var(--color-border); border-radius: 14px; background: var(--color-surface); min-width: 0; }
+.cands-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--color-border); }
+.cands-groups { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.cands-groups button { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 0; border-radius: 99px; background: transparent; color: var(--color-text-muted); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.cands-groups button b { color: var(--color-text); }
+.cands-groups button:not(:first-child)::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #9CA3AF; }
+.cands-groups .is-arrange::before { background: #9333EA !important; }
+.cands-groups .is-noAnswer::before { background: #EA580C !important; }
+.cands-groups .is-interview::before { background: #2563EB !important; }
+.cands-groups .is-feedback::before { background: #F59E0B !important; }
+.cands-groups :is(.is-offer, .is-joined)::before { background: #16A34A !important; }
+.cands-groups .is-out::before { background: #DC2626 !important; }
+.cands-groups button:hover, .cands-groups button[aria-pressed=true] { background: var(--color-tint); color: var(--color-primary); }
+.cands-bar input { flex: 0 1 190px; min-width: 120px; min-height: 34px; padding: 5px 11px; border: 1px solid var(--color-border); border-radius: 9px; font: inherit; font-size: 13.5px; }
+.cands-empty { margin: 0; padding: 26px; text-align: center; color: var(--color-text-muted); font-size: 14px; }
+.cands-list { list-style: none; margin: 0; padding: 0; }
+.cand + .cand { border-top: 1px solid var(--color-border); }
+.cand--open, .cand:hover { background: #F7FBF9; }
+.cand-line { display: grid; grid-template-columns: 26px 24px minmax(150px, 1.1fr) minmax(0, 1.6fr) minmax(60px, 120px) 32px; align-items: center; gap: 10px; min-height: 42px; padding: 3px 8px; font-size: 14px; }
+.cand-number { text-align: right; font-size: 12.5px; color: var(--color-text-muted); }
+.cand-name { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 7px; min-width: 0; }
+.cand-name button { max-width: 100%; padding: 0; border: 0; background: none; color: var(--color-text); font: inherit; font-weight: 700; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.cand-name button:hover { color: var(--color-primary); text-decoration: underline; }
+.cand-name i { font-style: normal; font-size: 12px; color: var(--color-text-muted); }
+.cand-name .cand-tag { padding: 1px 7px; border-radius: 99px; background: #FEF3C7; color: #92400E; font-weight: 700; }
+.cand-ta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--color-text-muted); }
+.cand[class] .icon-btn[aria-expanded] svg { transition: transform 0.15s; }
+.cand .icon-btn[aria-expanded=true] svg { transform: rotate(180deg); }
+.cand-more { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 14px; padding: 4px 12px 12px 78px; font-size: 13px; }
+.cand-more label { display: grid; gap: 3px; font-weight: 600; color: var(--color-text-muted); }
+.cand-more :is(input, select) { min-height: 34px; padding: 5px 9px; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface); color: var(--color-text); font: inherit; font-weight: 400; }
+.cand-note { flex: 1 1 200px; }
+.cand-shared { padding-bottom: 8px; color: var(--color-text-muted); }
+.cand-buttons { display: flex; gap: 2px; margin-left: auto; }
+@media (max-width: 760px) {
+  .cand-line { grid-template-columns: 22px 24px minmax(0, 1fr) 32px; padding: 8px; }
+  .cand-line .step { grid-column: 3; grid-row: 2; }
+  .cand-line .cand-ta { display: none; }
+  .cand-line > .icon-btn { grid-column: 4; grid-row: 1; }
+  .cand-more { padding-left: 40px; }
+}
+.cand-line { cursor: pointer; }

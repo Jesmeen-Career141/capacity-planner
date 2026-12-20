@@ -1,0 +1,4 @@
+.position-tabs { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 4px; margin-bottom: 12px; border-radius: 12px; background: var(--color-tint); }
+.position-tab { padding: 7px 14px; border-radius: 9px; font-size: 13px; font-weight: 600; color: var(--color-text-muted); }
+.position-tab:hover { color: var(--color-text); }
+.position-tab--active { background: var(--color-surface); color: var(--color-primary); box-shadow: var(--shadow-sm); }

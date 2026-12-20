@@ -1,4 +1,6 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
+import CandidateName from './CandidateName';
 import { getCandidateInterviewHistory } from '../api/interviews';
 import {
   Calendar,
@@ -55,8 +57,9 @@ export default function CandidateInterviewHistoryModal({
 
   if (!candidateSubmissionId) return null;
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+  // Above everything, so the card it is opened from cannot cut it off
+  return createPortal(
+    <div className="popup-motion fixed inset-0 z-[1500] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
       <div className="relative flex max-h-[90vh] w-full max-w-3xl flex-col rounded-xl bg-white shadow-2xl">
         {/* Modal Header */}
         <div className="flex items-center justify-between border-b border-gray-100 px-6 py-4">
@@ -98,9 +101,11 @@ export default function CandidateInterviewHistoryModal({
                 <div className="flex flex-wrap items-center justify-between gap-4">
                   <div>
                     <h3 className="text-base font-bold text-gray-900">
-                      {data.candidate?.unverifiedLabel ||
-                        data.candidate?.originalFileName?.replace(/\.[^/.]+$/, '').replace(/[_-]/g, ' ') ||
-                        'Candidate'}
+                      <CandidateName cvId={candidateSubmissionId}>
+                        {data.candidate?.unverifiedLabel ||
+                          data.candidate?.originalFileName?.replace(/\.[^/.]+$/, '').replace(/[_-]/g, ' ') ||
+                          'Candidate'}
+                      </CandidateName>
                     </h3>
                     <p className="text-xs text-gray-500">
                       File: {data.candidate?.originalFileName}
@@ -310,6 +315,7 @@ export default function CandidateInterviewHistoryModal({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.getElementById('root') || document.body
   );
 }

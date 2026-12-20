@@ -1,0 +1,7 @@
+.month-picker { display: inline-flex; align-items: center; gap: 2px; padding: 4px; border-radius: 13px; background: #fff; box-shadow: inset 0 0 0 1px var(--color-border); }
+#root .month-picker button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 32px; min-width: 32px; padding: 0; border: 0; border-radius: 9px; background: none; color: var(--color-text-muted); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+#root .month-picker .month-picker-name { width: 172px; color: var(--color-primary); } /* one width, so the arrows stay where they are */
+#root .month-picker button:is(:hover, [aria-expanded=true]):not(:disabled) { background: var(--color-tint); }
+#root .month-picker button:disabled { opacity: 0.35; cursor: default; }
+.month-picker-year { margin-right: auto; padding: 5px 8px; font-size: 15px; font-weight: 700; }
+#root .date-popup-months button.is-today:not([aria-pressed=true]) { box-shadow: inset 0 0 0 1.5px var(--color-primary); color: var(--color-primary); font-weight: 700; }

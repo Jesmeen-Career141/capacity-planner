@@ -1,0 +1,2 @@
+#root .candidate-name { max-width: 100%; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+#root .candidate-name:hover { color: var(--color-primary); text-decoration: underline; }

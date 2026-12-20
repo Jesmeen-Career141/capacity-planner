@@ -1,0 +1,4 @@
+.set-warnings { grid-column: 1 / -1; width: 100%; padding: 12px 14px; border: 1px solid #F0C36D; border-radius: 12px; background: #FFF8E6; color: #6B4300; font-size: 13.5px; }
+.set-warnings b { display: flex; align-items: center; gap: 7px; }
+.set-warnings ul { display: grid; gap: 5px; margin: 8px 0 0; padding-left: 20px; list-style: disc; }
+.set-warnings button { margin-top: 10px; }

@@ -1,6 +1,7 @@
 import { Component } from "react";
 import { Outlet, useLocation } from "react-router-dom";
 import Navbar from "./Navbar";
+import SavedMessage from "../components/SavedMessage";
 
 class RouteErrorBoundary extends Component {
   constructor(props) {
@@ -47,13 +48,15 @@ class RouteErrorBoundary extends Component {
 function Layout() {
   const location = useLocation();
   return (
-    <div className="flex h-screen w-full flex-col overflow-hidden font-body text-forest-900 bg-gradient-to-br from-forest-50 via-forest-200 to-forest-600">
+    <div className="app-shell flex h-screen w-full flex-col overflow-hidden font-body text-forest-900">
       <Navbar />
       <main className="min-h-0 min-w-0 flex-1 overflow-y-auto flex flex-col">
+        <p className="app-today">{new Date().toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })}</p>
         <RouteErrorBoundary locationKey={location.pathname}>
           <Outlet />
         </RouteErrorBoundary>
       </main>
+      <SavedMessage />
     </div>
   );
 }

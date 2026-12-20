@@ -209,7 +209,7 @@ async function getGridBatch(req, res) {
 async function updateCell(req, res) {
   try {
     const { taId, weekStart } = req.params;
-    const { day, positionId, leaveType, slot = 1, addOnAction = 'add' } = req.body;
+    const { day, positionId, leaveType, slot = 1, addOnAction = 'add', undo = false } = req.body;
 
     if (!day) {
       return res.status(400).json({ error: 'day is required in the body' });
@@ -239,6 +239,20 @@ async function updateCell(req, res) {
     const targetPosId = positionId ? positionId.toString() : null;
 
     const isAddOn = leaveType === undefined && slot === 'addOn';
+
+    // A TA's board only takes positions that have this TA in Positions, so none is worked on without a name on it.
+    // What is already on this day may stay, and Undo may put back what was just taken off.
+    const isAdding = targetPosId && leaveType === undefined && !(isAddOn && addOnAction !== 'add');
+    if (isAdding && !undo && ![currentPos1, currentPos2, ...currentAddOns].includes(targetPosId)) {
+      const [ta, position] = await Promise.all([
+        TA.findById(taId).select('name'),
+        Position.findById(targetPosId).select('position assignee parallelAssignees')
+      ]);
+      if (!position) return res.status(404).json({ error: 'This position was not found.' });
+      if (![position.assignee, ...(position.parallelAssignees || [])].some(id => String(id) === taId)) {
+        return res.status(400).json({ error: `${position.position} is not under ${ta?.name || 'this TA'}. Add ${ta?.name || 'the TA'} to it in Positions first.` });
+      }
+    }
 
     // Changing an add-on must not affect whether the 100% position was auto-filled
     const updateObj = isAddOn ? {} : { [`days.${day}.isAutoFilled`]: false };
@@ -341,8 +355,8 @@ async function updateCell(req, res) {
 // Separate route so a server without add-on support returns 404 instead of
 // saving the add-on over the day's 100% position.
 function updateAddOns(req, res) {
-  const { day, positionId, addOnAction } = req.body || {};
-  req.body = { day, positionId, addOnAction, slot: 'addOn' };
+  const { day, positionId, addOnAction, undo } = req.body || {};
+  req.body = { day, positionId, addOnAction, undo, slot: 'addOn' };
   return updateCell(req, res);
 }
 

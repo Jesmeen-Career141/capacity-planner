@@ -1,0 +1,66 @@
+.mywork { display: flex; flex-direction: column; gap: 16px; }
+.mywork-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
+.mywork-header h1, .mywork-header p { margin: 0; }
+.mywork-header p { color: var(--color-text-muted); }
+.mywork-month { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.mywork-month strong { min-width: 140px; text-align: center; }
+.mywork-panel {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  padding: 16px;
+  box-shadow: var(--shadow-sm);
+  min-width: 0;
+}
+.mywork-panel h2 { margin: 0 0 12px; font-size: 16px; }
+.mywork-empty { text-align: center; padding: 40px 16px; color: var(--color-text-muted); }
+.mywork-note { margin: 12px 0 0; color: var(--color-text-muted); font-size: 14px; }
+.mywork-scroll { overflow-x: auto; }
+.mywork-calendar { display: grid; grid-template-columns: repeat(7, minmax(120px, 1fr)); gap: 6px; }
+.mywork-weekday { font-size: 12px; font-weight: 600; color: var(--color-text-muted); padding: 0 4px; }
+.mywork-day {
+  min-height: 84px;
+  padding: 6px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.mywork-day--today { border: 2px solid var(--color-primary); }
+.mywork-date { font-size: 12px; color: var(--color-text-muted); }
+.mywork-job { padding: 4px 6px; border-radius: 6px; background: #E3F1E8; font-size: 12px; line-height: 1.3; }
+.mywork-job strong, .mywork-job span { display: block; overflow-wrap: anywhere; }
+.mywork-job span { color: var(--color-text-muted); }
+.mywork-job--addon { background: #FFF5DC; }
+.mywork-leave { padding: 4px 6px; border-radius: 6px; background: #ECEEF0; font-size: 12px; font-weight: 600; }
+.mywork-table { width: 100%; border-collapse: collapse; font-size: 13.5px; white-space: nowrap; }
+.mywork-table th { padding: 7px 10px; background: #f1f5f9; color: #334155; font-size: 12px; font-weight: 700; text-align: left; }
+.mywork-table th:first-child { border-radius: 9px 0 0 9px; }
+.mywork-table th:last-child { border-radius: 0 9px 9px 0; }
+.mywork-table td { height: 38px; padding: 3px 10px; border-bottom: 1px solid #e9efeb; vertical-align: middle; }
+#root .mywork-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.mywork-table i, .mywork-quiet { color: var(--color-text-muted); font-style: normal; }
+.mywork-table em { padding: 2px 9px; border-radius: 99px; font-size: 11.5px; font-style: normal; font-weight: 600; }
+.mywork-level { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; font-size: 11px; }
+.mywork-name, .mywork-client, .mywork-package { overflow: hidden; text-overflow: ellipsis; }
+.mywork-name { max-width: 280px; }
+.mywork-client { max-width: 150px; }
+.mywork-package { max-width: 250px; }
+.mywork-row { cursor: pointer; }
+.mywork-row:hover, .mywork-row--open { background: var(--color-tint); }
+.mywork-row .icon-btn svg { transition: transform 0.15s; }
+.mywork-row--open .icon-btn svg { transform: rotate(180deg); }
+.mywork-row--open td { border-bottom-color: transparent; }
+.mywork-more td { padding: 4px 12px 12px 48px; background: var(--color-tint); white-space: normal; }
+.mywork-more ul { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; padding: 0; list-style: none; }
+.mywork-more li { display: flex; gap: 8px; padding: 5px 11px; border: 1px solid var(--color-border); border-radius: 10px; background: #fff; font-size: 13px; }
+.mywork-more li.is-mine { border-color: var(--color-primary); }
+.mywork-more li span, .mywork-more p { color: var(--color-text-muted); }
+.mywork-more p { margin: 0; font-size: 13px; }
+.mywork-panel h2 small { margin-left: 8px; font-size: 13px; font-weight: 500; color: var(--color-text-muted); }
+.mywork-ranking { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 10px; }
+.mywork-ranking li { display: flex; gap: 12px; padding: 14px; border-radius: 14px; background: var(--color-tint); min-width: 0; }
+.mywork-ranking b { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 11px; background: var(--gradient-primary); color: #fff; font-size: 18px; }
+.mywork-ranking span { display: block; font-size: 13px; color: var(--color-text-muted); }

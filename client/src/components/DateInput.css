@@ -1,0 +1,31 @@
+/* The browser's own calendar button is replaced by our icon. On phones it stays: it opens the phone's date picker. */
+@media (pointer: fine) {
+  #root input.date-input { padding-right: 32px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2351635A' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 2v4M16 2v4M3 10h18'/%3E%3Crect x='3' y='4' width='18' height='18' rx='3'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px center; cursor: pointer; }
+  #root input.date-input::-webkit-calendar-picker-indicator { display: none; }
+}
+
+.date-popup { position: fixed; z-index: 3000; box-sizing: border-box; width: 284px; padding: 14px; border: 1px solid var(--color-border); border-radius: 18px; background: #fff; box-shadow: var(--shadow-lift); color: var(--color-text); font-size: 13.5px; font-weight: 400; animation: date-popup-in 0.14s ease-out; }
+@keyframes date-popup-in { from { opacity: 0; transform: translateY(-5px); } }
+#root .date-popup button { display: grid; place-items: center; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+#root .date-popup button:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; }
+#root .date-popup button:disabled { color: #b9c5be; cursor: default; }
+
+.date-popup-top { display: flex; align-items: center; gap: 2px; margin-bottom: 8px; }
+#root .date-popup .date-popup-title { display: inline-flex; align-items: center; gap: 5px; margin-right: auto; padding: 5px 8px; border-radius: 9px; font-size: 15px; font-weight: 700; }
+#root .date-popup .date-popup-arrow { width: 32px; height: 32px; border-radius: 50%; color: var(--color-text-muted); }
+#root .date-popup :is(.date-popup-title, .date-popup-arrow):hover { background: var(--color-tint); }
+
+.date-popup-days { display: grid; grid-template-columns: repeat(7, 1fr); justify-items: center; row-gap: 2px; }
+.date-popup-days span { padding: 4px 0 6px; color: var(--color-text-muted); font-size: 11.5px; font-weight: 600; }
+#root .date-popup-days button { width: 34px; height: 34px; border-radius: 50%; font-variant-numeric: tabular-nums; }
+#root .date-popup-days button.is-other { color: #93a39a; }
+#root .date-popup-days button.is-today { box-shadow: inset 0 0 0 1.5px var(--color-primary); color: var(--color-primary); font-weight: 700; }
+.date-popup-months { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 6px 0; }
+#root .date-popup-months button { height: 48px; border-radius: 12px; }
+#root :is(.date-popup-days, .date-popup-months) button:hover:not(:disabled) { background: var(--color-tint); }
+#root :is(.date-popup-days, .date-popup-months) button[aria-pressed=true] { background: var(--gradient-primary); box-shadow: none; color: #fff; font-weight: 700; }
+
+.date-popup-bottom { display: flex; justify-content: space-between; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--color-border); }
+#root .date-popup-bottom button { padding: 6px 10px; border-radius: 9px; color: var(--color-primary); font-size: 13px; font-weight: 600; }
+#root .date-popup-bottom button:last-child { margin-left: auto; }
+#root .date-popup-bottom button:hover:not(:disabled) { background: var(--color-tint); }

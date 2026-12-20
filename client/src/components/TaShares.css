@@ -1,0 +1,31 @@
+/* Shared by "CVs shared by TAs" and the list of sets */
+.shares { padding: 14px 18px; margin-bottom: 14px; border: 1px solid var(--color-border); border-radius: 16px; background: var(--color-surface); min-width: 0; }
+.shares header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+section.shares:has(.shares-line) { padding: 4px 8px 4px 14px; }
+#root .shares .shares-line { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; min-height: 34px; padding: 0; border: 0; background: none; color: var(--color-text); font: inherit; font-size: 13.5px; text-align: left; cursor: pointer; }
+.shares-line span { flex: 1; min-width: 0; overflow: hidden; color: var(--color-text-muted); text-overflow: ellipsis; white-space: nowrap; }
+.shares-line svg { color: var(--color-text-muted); transition: transform 0.15s; }
+.shares-line[aria-expanded=true] svg { transform: rotate(180deg); }
+.shares h3 { font-size: 15px; }
+.shares h3 span { margin-left: 6px; padding: 1px 9px; border-radius: 99px; background: var(--color-tint); color: var(--color-primary); font-size: 13px; }
+.shares header button { display: inline-flex; align-items: center; gap: 6px; }
+.shares p { margin: 8px 0 0; font-size: 14px; color: var(--color-text-muted); }
+.shares p.shares-problem { color: #9B1C1C; }
+.shares ul { list-style: none; max-height: 240px; margin: 4px 0 0; padding: 0; overflow-y: auto; }
+.shares li { display: grid; grid-template-columns: 80px minmax(90px, 1fr) 110px minmax(0, 2fr) auto; gap: 12px; align-items: center; padding: 3px 0; border-top: 1px solid var(--color-border); font-size: 14px; }
+.shares li.shares-set { grid-template-columns: 80px 110px 70px minmax(0, 1fr) auto; }
+.shares li.shares-set--form { display: block; }
+.shares-note { color: var(--color-text-muted); overflow-wrap: anywhere; }
+.shares-buttons { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: flex-end; }
+.shares form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin: 10px 0; padding: 14px; border-radius: 12px; background: var(--color-tint); }
+.shares form label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; }
+.shares form input:not([type=checkbox]):not([type=radio]), .shares form select { min-height: 38px; padding: 7px 10px; border: 1px solid var(--color-border); border-radius: 9px; background: var(--color-surface); color: var(--color-text); font: inherit; font-weight: 400; }
+.shares form input[type=number] { width: 110px; }
+.shares-wide { flex: 1 1 200px; }
+.shares fieldset { flex-basis: 100%; margin: 0; padding: 0; border: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 14px; }
+.shares legend { padding: 0 0 4px; font-size: 13px; font-weight: 600; }
+.shares .shares-check { display: inline-flex; align-items: center; gap: 6px; font-weight: 400; }
+.icon-btn { display: inline-flex; padding: 7px; border: 0; border-radius: 8px; background: transparent; color: var(--color-text-muted); }
+.icon-btn:hover:not(:disabled) { background: var(--color-tint); color: var(--color-primary); }
+.icon-btn:disabled { opacity: .35; cursor: default; }
+@media (max-width: 760px) { .shares li { grid-template-columns: 56px minmax(0, 1fr) 92px minmax(0, 1fr) auto; gap: 8px; font-size: 13px; } .shares-buttons { justify-content: flex-start; } }

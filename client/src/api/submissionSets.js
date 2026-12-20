@@ -17,6 +17,10 @@ export const getPositionSets = (positionId) =>
 export const createSubmissionSet = (data) =>
   api.post('/submission-sets', data);
 
+// Warns about a person sent before, the wrong job, date, TA or set number. Saves nothing.
+export const checkSubmissionSet = (details) =>
+  api.post('/submission-sets/check', details).then(res => res.data.warnings);
+
 export const uploadCvsToSet = (setId, formData, config = {}) =>
   api.post(`/submission-sets/${setId}/upload`, formData, config);
 

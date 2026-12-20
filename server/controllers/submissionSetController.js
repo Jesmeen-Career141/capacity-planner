@@ -16,6 +16,7 @@ const {
   deleteFileFromR2
 } = require('../utils/r2Storage');
 const { syncPositionCvCounts } = require('../utils/cvSync');
+const { requireSetDetails, readFileTAs, findSetWarnings } = require('../utils/setChecks');
 
 const SET_POPULATE = [
   {
@@ -238,6 +239,7 @@ async function createSubmissionSet(req, res) {
       parsedSourcingTAs = [sourcedBy];
     }
     parsedSourcingTAs = [...new Set(parsedSourcingTAs.filter(id => mongoose.Types.ObjectId.isValid(id)))];
+    await requireSetDetails({ sentDate, sourcingTAs: parsedSourcingTAs });
 
     // Resolve or automatically allocate attempt
     let targetAttempt = null;
@@ -271,7 +273,10 @@ async function createSubmissionSet(req, res) {
     targetPositionId = position._id;
 
     // Concurrency-safe server-side allocation
-    const allocation = await SubmissionSet.allocateNextSet(position._id);
+    const allocation = await SubmissionSet.allocateNextSet(
+      position._id,
+      SubmissionSet.parseSetSequence(req.body.setNumber)
+    );
     allocatedSeq = allocation.setSequence;
 
     const set = await SubmissionSet.create({
@@ -318,7 +323,7 @@ async function createSubmissionSet(req, res) {
     if (targetPositionId && allocatedSeq) {
       await SubmissionSet.rollbackSetSequence(targetPositionId, allocatedSeq);
     }
-    res.status(500).json({ error: err.message });
+    res.status(err.statusCode || 500).json({ error: err.message });
   }
 }
 
@@ -380,6 +385,7 @@ async function uploadCvsToSet(req, res, injectedClient = null) {
     const failed = [];
 
     // Optional sourcing TA attribution (preserves distinct sourcing TA)
+    const fileTAs = await readFileTAs(req.body.fileTAs, files);
     let sourcedBy = null;
     if (req.body.sourcedBy && mongoose.Types.ObjectId.isValid(req.body.sourcedBy)) {
       sourcedBy = req.body.sourcedBy;
@@ -465,7 +471,7 @@ async function uploadCvsToSet(req, res, injectedClient = null) {
           mimeType: validation.detectedMimeType,
           r2StorageKey: storageKey,
           submittedBy: set.uploadedBy,
-          sourcedBy: sourcedBy || null,
+          sourcedBy: fileTAs?.[files.indexOf(file)] || sourcedBy || null,
           uploadedAt: now,
           sentToClient: true,
           sentToClientDate: set.sentToClientAt, // preserves actual client sent date
@@ -492,7 +498,8 @@ async function uploadCvsToSet(req, res, injectedClient = null) {
         fileName: submission.originalFileName,
         candidateName: submission.unverifiedLabel,
         fileSize: submission.fileSize,
-        uploadedAt: submission.uploadedAt
+        uploadedAt: submission.uploadedAt,
+        sourcedBy: submission.sourcedBy
       });
     }
 
@@ -500,6 +507,7 @@ async function uploadCvsToSet(req, res, injectedClient = null) {
     if (successful.length > 0) {
       set.cvCount += successful.length;
       if (!set.attempt) set.attempt = targetAttempt._id;
+      if (fileTAs) set.sourcingTAs = [...new Set([...set.sourcingTAs, ...successful.map(f => f.sourcedBy)].map(String))];
       await set.save();
       // Populate Position's Activation Date when the first submission set is created
       // (unless the user has manually overridden the Activation Date)
@@ -539,7 +547,7 @@ async function uploadCvsToSet(req, res, injectedClient = null) {
       }
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(err.statusCode || 500).json({ error: err.message });
   }
 }
 
@@ -597,11 +605,14 @@ async function createSetWithUpload(req, res, injectedClient = null) {
     if (parsedSourcingTAs.length === 0 && sourcedBy && mongoose.Types.ObjectId.isValid(sourcedBy)) {
       parsedSourcingTAs = [sourcedBy];
     }
+    const fileTAs = await readFileTAs(req.body.fileTAs, req.files || []);
+    if (fileTAs?.length) parsedSourcingTAs = fileTAs;
     parsedSourcingTAs = [...new Set(parsedSourcingTAs.filter(id => mongoose.Types.ObjectId.isValid(id)))];
+    await requireSetDetails({ sentDate, sourcingTAs: parsedSourcingTAs });
 
     // Preserve individual candidate-level sourcing attribution:
     // If exactly one sourcing TA was selected for the set, attribute candidate to that TA.
-    // If multiple TAs were selected, do not assign every selected TA to every candidate.
+    // With several TAs, each CV brings its own TA in fileTAs.
     const candidateSourcedBy = parsedSourcingTAs.length === 1 ? parsedSourcingTAs[0] : null;
 
     let targetAttempt = await PositionAttempt.findOne({ position: position._id, status: 'Active' });
@@ -634,7 +645,10 @@ async function createSetWithUpload(req, res, injectedClient = null) {
     targetPositionId = position._id;
 
     // 1. Allocate set number
-    const allocation = await SubmissionSet.allocateNextSet(position._id);
+    const allocation = await SubmissionSet.allocateNextSet(
+      position._id,
+      SubmissionSet.parseSetSequence(req.body.setNumber)
+    );
     allocatedSeq = allocation.setSequence;
 
     // 2. Create SubmissionSet
@@ -720,7 +734,7 @@ async function createSetWithUpload(req, res, injectedClient = null) {
           mimeType: validation.detectedMimeType,
           r2StorageKey: storageKey,
           submittedBy: validUploadedBy,
-          sourcedBy: candidateSourcedBy,
+          sourcedBy: fileTAs?.[files.indexOf(file)] || candidateSourcedBy,
           uploadedAt: now,
           sentToClient: true,
           sentToClientDate: sentDate,
@@ -734,7 +748,8 @@ async function createSetWithUpload(req, res, injectedClient = null) {
           submissionId: submission._id,
           fileName: submission.originalFileName,
           candidateName: submission.unverifiedLabel,
-          fileSize: submission.fileSize
+          fileSize: submission.fileSize,
+          sourcedBy: submission.sourcedBy
         });
       } catch (dbErr) {
         if (r2Success) {
@@ -748,6 +763,7 @@ async function createSetWithUpload(req, res, injectedClient = null) {
 
     if (successful.length > 0) {
       set.cvCount = successful.length;
+      if (fileTAs) set.sourcingTAs = [...new Set(successful.map(f => String(f.sourcedBy)))];
       await set.save();
       // Populate Position's Activation Date when the first submission set is created
     // (unless the user has manually overridden the Activation Date)
@@ -795,7 +811,7 @@ async function createSetWithUpload(req, res, injectedClient = null) {
     if (targetPositionId && allocatedSeq) {
       await SubmissionSet.rollbackSetSequence(targetPositionId, allocatedSeq);
     }
-    res.status(500).json({ error: err.message });
+    res.status(err.statusCode || 500).json({ error: err.message });
   }
 }
 
@@ -910,20 +926,39 @@ async function deleteSubmissionSet(req, res) {
 
 /**
  * PUT / PATCH /api/submission-sets/:id
- * Updates a submission set (e.g. sentToClientAt, notes, sourcingTAs).
+ * Updates a submission set (e.g. setNumber, sentToClientAt, notes, sourcingTAs).
  * If the first submission set's sentToClientAt is modified and the position's Activation Date
  * has not been manually overridden, updates the position's Activation Date accordingly.
  */
 async function updateSubmissionSet(req, res) {
   try {
     const { id } = req.params;
-    const { sentToClientAt, notes, sourcingTAs } = req.body;
+    const { sentToClientAt, notes, sourcingTAs, setNumber } = req.body;
 
     const query = mongoose.Types.ObjectId.isValid(id) ? { _id: id } : { submissionSetId: id };
     const set = await SubmissionSet.findOne(query);
     if (!set) {
       return res.status(404).json({ error: 'Submission set not found' });
     }
+
+    // Everything is checked before anything is changed
+    let newTAs;
+    if (sourcingTAs !== undefined) {
+      let parsed = [];
+      if (Array.isArray(sourcingTAs)) {
+        parsed = sourcingTAs;
+      } else if (typeof sourcingTAs === 'string') {
+        try {
+          const jsonParsed = JSON.parse(sourcingTAs);
+          if (Array.isArray(jsonParsed)) parsed = jsonParsed;
+        } catch (_) {}
+      }
+      newTAs = [...new Set(parsed.filter(taId => mongoose.Types.ObjectId.isValid(taId)))];
+    }
+    await requireSetDetails({
+      sentDate: sentToClientAt !== undefined ? new Date(sentToClientAt) : null,
+      sourcingTAs: newTAs
+    });
 
     if (sentToClientAt !== undefined) {
       const sentDate = new Date(sentToClientAt);
@@ -956,24 +991,42 @@ async function updateSubmissionSet(req, res) {
       }
     }
 
+    const newSequence = SubmissionSet.parseSetSequence(setNumber);
+    const previousSetNumber = set.setNumber;
+    const isRenumbered = newSequence !== null && newSequence !== set.setSequence;
+    if (isRenumbered) {
+      await SubmissionSet.assertSetSequenceFree(set.position, newSequence, set._id);
+      set.setSequence = newSequence;
+      set.setNumber = SubmissionSet.formatSetNumber(newSequence);
+    }
+
     if (notes !== undefined) {
       set.notes = notes;
     }
 
-    if (sourcingTAs !== undefined) {
-      let parsed = [];
-      if (Array.isArray(sourcingTAs)) {
-        parsed = sourcingTAs;
-      } else if (typeof sourcingTAs === 'string') {
-        try {
-          const jsonParsed = JSON.parse(sourcingTAs);
-          if (Array.isArray(jsonParsed)) parsed = jsonParsed;
-        } catch (_) {}
-      }
-      set.sourcingTAs = [...new Set(parsed.filter(taId => mongoose.Types.ObjectId.isValid(taId)))];
-    }
+    if (newTAs) set.sourcingTAs = newTAs;
 
     await set.save();
+
+    if (isRenumbered) {
+      // CVs keep a copy of the set number, so it has to move with the set
+      await CandidateSubmission.updateMany(
+        {
+          $or: [
+            { submissionSet: set._id },
+            { position: set.position, submissionSet: null, setNumber: previousSetNumber }
+          ]
+        },
+        { $set: { submissionSet: set._id, submissionSetId: set.submissionSetId, setNumber: set.setNumber } }
+      );
+      const latest = await SubmissionSet.findOne({ position: set.position }).sort({ setSequence: -1 }).lean();
+      await ActivityCounter.findOneAndUpdate(
+        { name: `submission_set_${set.position}` },
+        { $set: { seq: latest ? latest.setSequence : newSequence } },
+        { upsert: true }
+      );
+    }
+
     await syncPositionCvCounts(set.position);
 
     const populated = await SubmissionSet.findById(set._id)
@@ -982,11 +1035,30 @@ async function updateSubmissionSet(req, res) {
 
     res.json(populated);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(err.statusCode || 500).json({ error: err.message });
+  }
+}
+
+/**
+ * POST /api/submission-sets/check
+ * Warns about the usual mistakes before CVs are saved. Changes nothing.
+ */
+async function checkSubmissionSet(req, res) {
+  try {
+    const { positionId, setId, sentToClientAt, setNumber, sourcingTAs, files } = req.body || {};
+    if (!mongoose.isValidObjectId(positionId)) return res.status(400).json({ error: 'Valid positionId is required.' });
+    const list = (value) => (Array.isArray(value) ? value.filter(item => typeof item === 'string').slice(0, 100) : []);
+    const warnings = await findSetWarnings({
+      positionId, setId, sentToClientAt, setNumber, sourcingTAs: list(sourcingTAs), files: list(files)
+    });
+    res.json({ warnings });
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ error: err.message });
   }
 }
 
 module.exports = {
+  checkSubmissionSet,
   getSubmissionSets,
   getSubmissionSetById,
   createSubmissionSet,

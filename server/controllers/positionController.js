@@ -1,6 +1,13 @@
 const Position = require('../models/Position');
 const Client = require('../models/Client');
 const PositionHistory = require('../models/PositionHistory');
+const CandidateSubmission = require('../models/CandidateSubmission');
+const SubmissionSet = require('../models/SubmissionSet');
+const { Interview } = require('../models/Interview');
+const JobDescription = require('../models/JobDescription');
+const TaShare = require('../models/TaShare');
+const WeeklyRanking = require('../models/WeeklyRanking');
+const { deleteFileFromR2 } = require('../utils/r2Storage');
 const { computeFlags } = require('../utils/flagLogic');
 const liveEvents = require('../utils/liveEvents');
 const { formatSalary, validateSalary } = require('../utils/salaryFormatter');
@@ -313,6 +320,30 @@ async function updatePosition(req, res) {
       }
     }
 
+    // Validate the CV target and its deadline if provided (empty clears them)
+    if (updates.targetCvCount !== undefined) {
+      if (updates.targetCvCount === null || updates.targetCvCount === '') {
+        updates.targetCvCount = null;
+      } else {
+        const target = Number(updates.targetCvCount);
+        if (!Number.isInteger(target) || target < 1 || target > 999) {
+          return res.status(400).json({ error: 'CV target must be a whole number from 1 to 999' });
+        }
+        updates.targetCvCount = target;
+      }
+    }
+    if (updates.expectedCloseDate !== undefined) {
+      if (updates.expectedCloseDate === null || updates.expectedCloseDate === '') {
+        updates.expectedCloseDate = null;
+      } else {
+        const closeDate = new Date(updates.expectedCloseDate);
+        if (isNaN(closeDate.getTime())) {
+          return res.status(400).json({ error: 'Invalid expectedCloseDate format' });
+        }
+        updates.expectedCloseDate = closeDate;
+      }
+    }
+
     const oldStatus = existing.status;
     const isStatusProvided = updates.status !== undefined;
     const newStatus = isStatusProvided ? updates.status : oldStatus;
@@ -487,6 +518,13 @@ async function updatePosition(req, res) {
     const skipFields = ['_id', '__v', 'createdAt', 'updatedAt', 'allocationRounds', 'taAssignments', 'assignmentHistory'];
 
     const historyEntries = [];
+    // Ids and dates are compared in one form, so saving an unchanged value is not logged as a change
+    const asText = (value) => {
+      if (value === null || value === undefined) return '';
+      if (value instanceof Date) return value.toISOString();
+      if (value._bsontype === 'ObjectId') return String(value);
+      return typeof value === 'object' ? JSON.stringify(value) : String(value);
+    };
 
     for (const field of Object.keys(updates)) {
       if (skipFields.includes(field)) continue;
@@ -494,8 +532,8 @@ async function updatePosition(req, res) {
       const oldValue = existing[field];
       const newValue = updates[field];
 
-      const oldStr = oldValue === null || oldValue === undefined ? '' : oldValue instanceof Date ? oldValue.toISOString() : typeof oldValue === 'object' ? JSON.stringify(oldValue) : String(oldValue);
-      const newStr = newValue === null || newValue === undefined ? '' : newValue instanceof Date ? newValue.toISOString() : typeof newValue === 'object' ? JSON.stringify(newValue) : String(newValue);
+      const oldStr = asText(oldValue);
+      const newStr = asText(newValue);
 
       if (oldStr !== newStr) {
         historyEntries.push({
@@ -710,12 +748,28 @@ async function deletePosition(req, res) {
   try {
     const { id } = req.params;
 
+    // Deleting would leave its CVs without a position, so only empty positions can be deleted
+    const [cvs, sets, interviews] = await Promise.all(
+      [CandidateSubmission, SubmissionSet, Interview].map(model => model.countDocuments({ position: id }))
+    );
+    if (cvs || sets || interviews) {
+      return res.status(409).json({
+        error: `This position has ${cvs} CVs, ${sets} sets and ${interviews} interviews, so it cannot be deleted. Change its status to Lost, Placed or Hold instead.`
+      });
+    }
+
     const deleted = await Position.findByIdAndDelete(id);
     if (!deleted) {
       return res.status(404).json({ error: 'Position not found' });
     }
 
-    await PositionHistory.deleteMany({ position: id });
+    const jd = await JobDescription.findOneAndDelete({ position: id });
+    await Promise.allSettled((jd?.files || []).map(f => deleteFileFromR2({ key: f.storageKey })));
+    await Promise.all([
+      PositionHistory.deleteMany({ position: id }),
+      TaShare.deleteMany({ position: id }),
+      WeeklyRanking.updateMany({ positions: id }, { $pull: { positions: id } })
+    ]);
 
     liveEvents.emit('positions:changed');   // ADD THIS LINE
     res.json({ message: 'Position deleted', deleted });

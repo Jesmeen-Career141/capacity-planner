@@ -9,6 +9,7 @@ import {
   Download,
   AlertCircle
 } from 'lucide-react';
+import DateInput from './DateInput';
 import './PositionActivityHistory.css';
 
 /**
@@ -247,8 +248,10 @@ function normalizeToTimelineEvent(item, type) {
     }
 
     // 9. Other Position Updates (assignee, parallelAssignees, position title, client, etc.)
-    const fieldLabel = field === 'assignee' ? 'Primary TA' :
-      field === 'parallelAssignees' ? 'Parallel TAs' :
+    const fieldLabel = field === 'assignee' ? 'Main TA' :
+      field === 'parallelAssignees' ? 'Helping TAs' :
+      field === 'expectedCloseDate' ? 'Expected close date' :
+      field === 'targetCvCount' ? 'Good CVs wanted' :
       field === 'position' ? 'Position title' :
       field === 'client' ? 'Client' :
       field === 'highlightColor' ? 'Highlight color' : field;
@@ -541,8 +544,7 @@ export default function PositionActivityHistory({ positionId, jobOrderId }) {
 
             <div className="pos-timeline-date-filter">
               <span>From:</span>
-              <input
-                type="date"
+              <DateInput
                 value={fromDate}
                 onChange={e => setFromDate(e.target.value)}
               />
@@ -550,8 +552,7 @@ export default function PositionActivityHistory({ positionId, jobOrderId }) {
 
             <div className="pos-timeline-date-filter">
               <span>To:</span>
-              <input
-                type="date"
+              <DateInput
                 value={toDate}
                 onChange={e => setToDate(e.target.value)}
               />

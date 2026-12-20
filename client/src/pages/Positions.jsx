@@ -7,10 +7,22 @@ import { getActiveTAs } from '../api/tas';
 import { getColorLegend, updateColorLegend } from '../api/colorLegend';
 import FlagBadge from '../components/FlagBadge';
 import { useLiveRefresh } from '../hooks/useLiveRefresh';
-import { SlidersHorizontal, RotateCcw, FileText, Star } from 'lucide-react';
+import { useRowClicks } from '../hooks/useRowClicks';
+import { PLEVEL_COLORS, STATUS_COLORS } from '../utils/positionColors';
+import { FileText, Star } from 'lucide-react';
 import { formatSalary } from '../utils/salaryFormatter';
+import { positionText, searchList } from '../utils/search';
+import { TA_COLORS, taOptions } from '../utils/taColors';
+import HeaderFilter from '../components/HeaderFilter';
+import PositionSearch from '../components/PositionSearch';
+import { offerUndo } from '../api/savedEvent';
+import DeleteDialog from '../components/DeleteDialog';
+import Skeleton from '../components/Skeleton';
+import TabPill from '../components/TabPill';
+import { motion } from 'framer-motion';
 import SalaryPackagePicker from '../components/SalaryPackagePicker';
 import PositionDetailModal from '../components/PositionDetailModal';
+import PositionTabs from '../components/PositionTabs';
 import './Positions.css';
 
 // ---- Constants ----
@@ -48,42 +60,6 @@ const COLOR_HEX = {
   pink: '#ec4899',
 };
 
-const PLEVEL_COLORS = {
-  P1: { bg: '#7f1d1d', text: '#ffffff' },
-  P2: { bg: '#dd2121f0', text: '#ffffff' },
-  P3: { bg: '#f97316', text: '#ffffff' },
-  P4: { bg: '#fdba74', text: '#7c2d12' },
-  P5: { bg: '#fde047', text: '#78350f' },
-  P6: { bg: '#cbd5e1', text: '#334155' },
-};
-
-const STATUS_COLORS = {
-  'Yet to Activate': { bg: '#e5e7eb', text: '#374151' },
-  'A&P': { bg: '#d1fae5', text: '#065f46' },
-  'Fence': { bg: '#fecaca', text: '#991b1b' },
-  'Hold': { bg: '#fef3c7', text: '#92400e' },
-  'Paused': { bg: '#fde68a', text: '#78350f' },
-  'Placed': { bg: '#bfdbfe', text: '#1e40af' },
-  'Lost': { bg: '#fca5a5', text: '#7f1d1d' },
-  'Focus': { bg: '#d1fae5', text: '#065f46' },
-  'Client Decision': { bg: '#fbcfe8', text: '#831843' },
-  'Reactivated': { bg: '#ccfbf1', text: '#0f766e' }
-};
-
-// ---- Shared color palette (duplicated from TAs.jsx) ----
-const TA_COLORS = {
-  blue:       { bg: '#3b82f6', text: '#ffffff' },
-  yellow:     { bg: '#fde047', text: '#78350f' },
-  purple:     { bg: '#8b5cf6', text: '#ffffff' },
-  darkGreen:  { bg: '#166534', text: '#ffffff' },
-  lightGreen: { bg: '#4ade80', text: '#14532d' },
-  lightBlue:  { bg: '#7dd3fc', text: '#0c4a6e' },
-  turquoise:  { bg: '#14b8a6', text: '#ffffff' },
-  pink:       { bg: '#ec4899', text: '#ffffff' },
-  slate:      { bg: '#64748b', text: '#ffffff' },
-  maroon:     { bg: '#991b1b', text: '#ffffff' },
-};
-
 // ---- Icons ----
 const EditIcon = () => (
   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -109,12 +85,6 @@ const CloseIcon = () => (
   </svg>
 );
 
-const FilterIcon = () => (
-  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <polygon points="22 3 2 3 10 13 10 21 14 18 14 13 22 3" />
-  </svg>
-);
-
 const CheckIcon = () => (
   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
     <polyline points="20 6 9 17 4 12" />
@@ -134,87 +104,6 @@ const GridViewIcon = () => (
     <rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" />
   </svg>
 );
-
-// ---- HeaderFilter ----
-function HeaderFilter({ options, value, onChange, allLabel = 'All', label, showLabel = false, searchable = false }) {
-  const [isOpen, setIsOpen] = useState(false);
-  const [searchTerm, setSearchTerm] = useState('');
-  const containerRef = useRef(null);
-
-  useEffect(() => {
-    const handleClickOutside = (e) => {
-      if (containerRef.current && !containerRef.current.contains(e.target)) {
-        setIsOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
-
-  const getDisplayLabel = () => {
-    if (!value) return showLabel ? allLabel : '';
-    const option = options.find(o => o.value === value);
-    return option ? option.label : (showLabel ? allLabel : '');
-  };
-
-  const filteredOptions = searchable && searchTerm
-    ? options.filter(opt => opt.label.toLowerCase().includes(searchTerm.toLowerCase()))
-    : options;
-
-  return (
-    <div className="header-filter-wrap" ref={containerRef}>
-      <button
-        type="button"
-        className={`header-filter-btn ${value ? 'header-filter-btn--active' : ''} ${showLabel ? 'header-filter-btn--pill' : ''}`}
-        onClick={() => { setIsOpen(!isOpen); setSearchTerm(''); }}
-        title={`Filter by ${label}`}
-      >
-        <FilterIcon />
-        {showLabel && <span className="header-filter-title">{label}:</span>}
-        <span className="header-filter-badge">{getDisplayLabel()}</span>
-        <span className="header-filter-arrow">▾</span>
-      </button>
-      {isOpen && (
-        <div className="header-filter-dropdown">
-          {searchable && (
-            <div className="header-filter-search-wrap">
-              <input
-                type="text"
-                className="header-filter-search-input"
-                placeholder={`Search ${label.toLowerCase()}...`}
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                autoFocus
-              />
-            </div>
-          )}
-          <div className="header-filter-options-list">
-            <button
-              className={`header-filter-option ${!value ? 'selected' : ''}`}
-              onClick={() => { onChange(''); setIsOpen(false); }}
-            >
-              <span className="hfo-check">{!value && <CheckIcon />}</span>
-              <span>{allLabel}</span>
-            </button>
-            {filteredOptions.map(opt => (
-              <button
-                key={opt.value}
-                className={`header-filter-option ${value === opt.value ? 'selected' : ''}`}
-                onClick={() => { onChange(opt.value); setIsOpen(false); }}
-              >
-                <span className="hfo-check">{value === opt.value && <CheckIcon />}</span>
-                <span>{opt.label}</span>
-              </button>
-            ))}
-            {searchable && filteredOptions.length === 0 && (
-              <div className="header-filter-no-results">No {label.toLowerCase()} found</div>
-            )}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
 
 // ---- InlineDropdown ----
 function InlineDropdown({ value, options, onChange, disabled, shape = 'pill', minWidth, triggerClassName }) {
@@ -444,6 +333,7 @@ function CompactAssigneesCell({
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const [direction, setDirection] = useState('down');
+  const [listHeight, setListHeight] = useState(290);
   const containerRef = useRef(null);
 
   useEffect(() => {
@@ -461,17 +351,15 @@ function CompactAssigneesCell({
   const handleTogglePopover = () => {
     if (disabled) return;
     if (!isOpen && containerRef.current) {
-      const rect = containerRef.current.getBoundingClientRect();
-      const popoverHeight = 310;
-      const spaceBelow = window.innerHeight - rect.bottom;
-      const spaceAbove = rect.top;
-      if (spaceBelow >= popoverHeight) {
-        setDirection('down');
-      } else if (spaceAbove >= popoverHeight) {
-        setDirection('up');
-      } else {
-        setDirection(spaceBelow >= spaceAbove ? 'down' : 'up');
-      }
+      // The table cuts off what is outside it, so the list has to fit inside
+      const cell = containerRef.current.getBoundingClientRect();
+      const table = containerRef.current.closest('.table-wrapper').getBoundingClientRect();
+      const header = 45;
+      const below = Math.min(table.bottom, window.innerHeight) - cell.bottom;
+      const above = cell.top - table.top - header;
+      setDirection(below >= 330 || below >= above ? 'down' : 'up');
+      setListHeight(Math.max(120, Math.min(290, Math.max(below, above) - 80)));
+      setFirstIds(allAssignees.map(a => a.ta._id));
     }
     setIsOpen(!isOpen);
   };
@@ -514,23 +402,37 @@ function CompactAssigneesCell({
     return list;
   }, [primaryTA, parallelTAs]);
 
-  const handleToggleParallel = (taId) => {
-    let nextIds;
-    if (currentParallelIds.includes(taId)) {
-      nextIds = currentParallelIds.filter(id => id !== taId);
+  // The people already on it come first. The order stays the same while the list is open.
+  const [firstIds, setFirstIds] = useState([]);
+  const everyone = primaryTA && !tas.some(t => t._id === primaryTA._id) ? [primaryTA, ...tas] : tas;
+  const choices = [...everyone.filter(t => firstIds.includes(t._id)), ...everyone.filter(t => !firstIds.includes(t._id))];
+
+  // The TA who was the main one keeps helping, unless they have left
+  const makeMain = async (ta) => {
+    const helpers = currentParallelIds.filter(id => id !== ta._id);
+    if (tas.some(t => t._id === primaryTA?._id)) helpers.push(primaryTA._id);
+    await onPrimaryAssign(pos, ta._id);
+    await onParallelAssign(pos, helpers);
+  };
+
+  const handleToggle = async (ta, isMain, isChecked) => {
+    const helpers = currentParallelIds.filter(id => id !== ta._id);
+    if (isMain) {
+      // Someone else who is on it takes over as the main one
+      const [next = null, ...rest] = helpers;
+      await onPrimaryAssign(pos, next);
+      await onParallelAssign(pos, rest);
+    } else if (isChecked) {
+      await onParallelAssign(pos, helpers);
+    } else if (!primaryTA) {
+      await onPrimaryAssign(pos, ta._id);
     } else {
-      nextIds = [...currentParallelIds, taId];
+      await onParallelAssign(pos, [...helpers, ta._id]);
     }
-    onParallelAssign(pos, nextIds);
   };
 
-  const handleRemoveParallel = (taId) => {
-    const nextIds = currentParallelIds.filter(id => id !== taId);
-    onParallelAssign(pos, nextIds);
-  };
-
-  // Display first assignee as chip; show +N if additional assignees exist
-  const maxVisible = 1;
+  // Two names fit; +N stands for the rest
+  const maxVisible = 2;
   const visibleAssignees = allAssignees.slice(0, maxVisible);
   const hiddenCount = allAssignees.length - maxVisible;
   const hiddenNames = allAssignees.slice(maxVisible).map(a => a.ta.name).join(', ');
@@ -543,7 +445,7 @@ function CompactAssigneesCell({
           className="compact-ta-add-btn"
           onClick={handleTogglePopover}
           disabled={disabled}
-          title="Click to assign TA"
+          title="Double-click to assign a TA"
         >
           +
         </button>
@@ -554,12 +456,12 @@ function CompactAssigneesCell({
             return (
               <span
                 key={ta._id}
-                className={`compact-ta-chip ${isPrimary ? 'compact-ta-chip--primary' : ''}`}
+                className="ta-chip"
                 style={{ backgroundColor: taColor.bg, color: taColor.text }}
                 onClick={handleTogglePopover}
-                title={`${ta.name}${isPrimary ? ' (Primary)' : ' (Parallel)'} — click to view/manage assignees`}
+                title={`${ta.name}${isPrimary ? ' (main)' : ' (helping)'} — double-click to change`}
               >
-                <span className="compact-ta-chip-text">{ta.name}</span>
+                {ta.name}
               </span>
             );
           })}
@@ -569,16 +471,16 @@ function CompactAssigneesCell({
               type="button"
               className="compact-ta-more-btn"
               onClick={handleTogglePopover}
-              title={`Additional assigned TAs (${hiddenCount}): ${hiddenNames} — click to view all`}
+              title={`Additional assigned TAs (${hiddenCount}): ${hiddenNames} — double-click to see all`}
             >
               +{hiddenCount}
             </button>
-          ) : (
+          ) : allAssignees.length < maxVisible && (
             <button
               type="button"
               className="compact-ta-add-btn"
               onClick={handleTogglePopover}
-              title="Manage assignees"
+              title="Double-click to change the TAs"
             >
               +
             </button>
@@ -589,101 +491,27 @@ function CompactAssigneesCell({
       {isOpen && (
         <>
           <div className="popover-backdrop" onClick={() => setIsOpen(false)} />
-          <div className={`assignees-popover assignees-popover--${direction}`}>
-            <div className="assignees-popover-header">
-              <span className="assignees-popover-title">Manage Assignees</span>
-              <button
-                type="button"
-                className="assignees-popover-close"
-                onClick={() => setIsOpen(false)}
-              >
-                ×
-              </button>
-            </div>
-
-            {/* Currently Assigned List */}
-            <div className="assignees-popover-section">
-              <div className="assignees-popover-label">Current Assignees ({allAssignees.length})</div>
-              {allAssignees.length === 0 ? (
-                <div className="assignees-popover-empty">No assignees selected</div>
-              ) : (
-                <div className="assignees-popover-chips">
-                  {allAssignees.map(({ ta, isPrimary }) => {
-                    const taColor = TA_COLORS[ta.color] || { bg: '#059669', text: '#ffffff' };
-                    return (
-                      <span
-                        key={ta._id}
-                        className="assignees-popover-chip"
-                        style={{ backgroundColor: taColor.bg, color: taColor.text }}
-                      >
-                        <span className="assignees-popover-chip-text">{ta.name}</span>
-                        {isPrimary ? (
-                          <span className="assignees-primary-badge" title="Primary Assignee">Primary</span>
-                        ) : (
-                          <button
-                            type="button"
-                            className="assignees-chip-remove-btn"
-                            onClick={() => handleRemoveParallel(ta._id)}
-                            title="Remove parallel assignee"
-                          >
-                            ×
-                          </button>
-                        )}
-                      </span>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            {/* Primary TA Selection */}
-            <div className="assignees-popover-section">
-              <div className="assignees-popover-label">Primary TA</div>
-              <select
-                className="assignees-popover-select"
-                value={primaryTA?._id || ''}
-                onChange={(e) => {
-                  const newId = e.target.value || null;
-                  onPrimaryAssign(pos, newId);
-                }}
-                disabled={disabled}
-              >
-                <option value="">— Unassigned —</option>
-                {tas.map(ta => (
-                  <option key={ta._id} value={ta._id}>
-                    {ta.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Parallel TAs Checklist */}
-            <div className="assignees-popover-section">
-              <div className="assignees-popover-label">Parallel Assignees (Collaborators)</div>
-              <div className="assignees-popover-checklist">
-                {tas.map(ta => {
-                  const isPrimary = primaryTA?._id === ta._id;
-                  const isChecked = currentParallelIds.includes(ta._id);
-                  const taColor = TA_COLORS[ta.color] || { bg: '#059669', text: '#ffffff' };
-                  return (
-                    <label
-                      key={ta._id}
-                      className={`assignees-checklist-item ${isPrimary ? 'assignees-checklist-item--disabled' : ''} ${isChecked ? 'assignees-checklist-item--checked' : ''}`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={isChecked}
-                        disabled={isPrimary || disabled}
-                        onChange={() => handleToggleParallel(ta._id)}
-                      />
-                      <span className="assignees-color-dot" style={{ backgroundColor: taColor.bg }} />
-                      <span className="assignees-item-name">{ta.name}</span>
-                      {isPrimary && <span className="assignees-item-tag">Primary</span>}
+          <div className={`assignees-popover assignees-popover--${direction}`} onKeyDown={e => { if (e.key === 'Escape') setIsOpen(false); }}>
+            <b className="assignees-title">Who works on this?</b>
+            <ul className="assignees-list" style={{ maxHeight: listHeight }}>
+              {choices.map(ta => {
+                const isMain = primaryTA?._id === ta._id;
+                const isChecked = isMain || currentParallelIds.includes(ta._id);
+                const taColor = TA_COLORS[ta.color] || { bg: '#059669', text: '#ffffff' };
+                return (
+                  <li key={ta._id}>
+                    <label>
+                      <input type="checkbox" checked={isChecked} disabled={disabled} onChange={() => handleToggle(ta, isMain, isChecked)} />
+                      <span className="ta-chip" style={{ backgroundColor: taColor.bg, color: taColor.text }}>{ta.name}</span>
                     </label>
-                  );
-                })}
-              </div>
-            </div>
+                    {isMain && <span className="assignees-main">Main</span>}
+                    {isChecked && !isMain && (
+                      <button type="button" disabled={disabled} onClick={() => makeMain(ta)}>Make main</button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
           </div>
         </>
       )}
@@ -694,7 +522,7 @@ function CompactAssigneesCell({
 // ---- PositionDetailModal is now imported from ../components/PositionDetailModal ----
 
 // ---- PositionCard (grid view — Azeem's view) ----
-function PositionCard({ pos, onView, onDelete, isSelectMode, isSelected, onToggleSelect, onToggleConfidence }) {
+function PositionCard({ pos, number, onView, onDelete, isSelectMode, isSelected, onToggleSelect, onToggleConfidence }) {
   const statusColor = STATUS_COLORS[pos.status] || { bg: '#e5e7eb', text: '#374151' };
   const levelColor = PLEVEL_COLORS[pos.pLevel] || { bg: '#e5e7eb', text: '#374151' };
   const primaryName = pos.assignee?.name || 'Unassigned';
@@ -778,11 +606,16 @@ function PositionCard({ pos, onView, onDelete, isSelectMode, isSelected, onToggl
       </div>
 
       {/* Position title — large */}
-      <h3 className="position-card-title" title={pos.position}>{pos.position}</h3>
+      <h3 className="position-card-title" title={pos.position}>{number}. {pos.position}</h3>
 
       {/* Client name — distinct color/weight */}
       <div className="position-card-client" title={pos.client?.clientName}>
         {pos.client?.clientName || '—'}
+      </div>
+
+      <div className="position-card-facts">
+        <span title="Package">{formatSalary(pos.salary, pos.packageRange) || 'No package yet'}</span>
+        <span>Int {pos.cvCount ?? '–'} · Ext {pos.extShortlistCount ?? '–'}</span>
       </div>
 
       {/* Footer: Assignee on left, SC % bar on right */}
@@ -791,7 +624,7 @@ function PositionCard({ pos, onView, onDelete, isSelectMode, isSelected, onToggl
           {primaryName}{parallelCount > 0 && <span className="position-card-parallel"> +{parallelCount}</span>}
         </div>
 
-        <div className="position-card-sc" title={hasSc ? `Service Contribution: ${scNumericVal}%` : 'SC % not set'}>
+        {SHOW_SC_SCORE && <div className="position-card-sc" title={hasSc ? `Service Contribution: ${scNumericVal}%` : 'SC % not set'}>
           <span className="position-card-sc-label">SC:</span>
           <span className="position-card-sc-track">
             <span
@@ -800,14 +633,25 @@ function PositionCard({ pos, onView, onDelete, isSelectMode, isSelected, onToggl
             />
           </span>
           <span className="position-card-sc-val">{hasSc ? `${scNumericVal}%` : '—'}</span>
-        </div>
+        </div>}
       </div>
     </div>
   );
 }
 
 // ---- PositionGroup (grid view grouping by P-Level) ----
-function PositionGroup({ pLevel, positions, onView, onDelete, labelOverride, isSelectMode, selectedPositionIds, onToggleSelect, onToggleConfidence }) {
+const GLIDE = { type: 'spring', stiffness: 420, damping: 40 };
+
+// The light on a card's edge follows the cursor (see .position-card::after)
+function moveSpotlight(e) {
+  const card = e.target.closest('.position-card');
+  if (!card) return;
+  const box = card.getBoundingClientRect();
+  card.style.setProperty('--light-x', `${e.clientX - box.left}px`);
+  card.style.setProperty('--light-y', `${e.clientY - box.top}px`);
+}
+
+function PositionGroup({ pLevel, positions, firstNumber, onView, onDelete, labelOverride, isSelectMode, selectedPositionIds, onToggleSelect, onToggleConfidence }) {
   if (positions.length === 0) return null;
   const label = labelOverride || pLevel;
   const swatch = PLEVEL_COLORS[pLevel] || STATUS_COLORS[pLevel] || { bg: '#e5e7eb', text: '#374151' };
@@ -823,9 +667,10 @@ function PositionGroup({ pLevel, positions, onView, onDelete, labelOverride, isS
         <span className="position-group-count">{positions.length} position{positions.length !== 1 ? 's' : ''}</span>
       </div>
       <div className="positions-grid">
-        {positions.map(pos => (
+        {positions.map((pos, index) => (
+          <motion.div key={pos._id} layout="position" transition={GLIDE} className="position-card-slot">
           <PositionCard
-            key={pos._id}
+            number={firstNumber + index}
             pos={pos}
             onView={onView}
             onDelete={onDelete}
@@ -834,6 +679,7 @@ function PositionGroup({ pLevel, positions, onView, onDelete, labelOverride, isS
             onToggleSelect={onToggleSelect}
             onToggleConfidence={onToggleConfidence}
           />
+          </motion.div>
         ))}
       </div>
     </div>
@@ -841,100 +687,30 @@ function PositionGroup({ pLevel, positions, onView, onDelete, labelOverride, isS
 }
 
 const DEFAULT_STORAGE_KEY = 'positionsPageState';
-const LAYOUT_VERSION = 3;
+const LAYOUT_VERSION = 6;
+
+// Hidden because nobody keeps it up to date. The saved values stay: set this to true to show it again.
+const SHOW_SC_SCORE = false;
+
+const NUMBER_COL_WIDTH = 64;
+const ROW_SIZES = ['Compact', 'Normal', 'Roomy'];
+const ROW_SIZE_KEY = 'career141_row_size';
 
 // ---- Column Configuration for Optimised Positions Table ----
 const COLUMN_CONFIG = [
-  { id: 'jobOrderId', label: 'JO ID', defaultWidth: 82, minWidth: 72, maxWidth: 140, mandatory: true },
-  { id: 'client', label: 'Client', defaultWidth: 155, minWidth: 120, maxWidth: 300, mandatory: false },
-  { id: 'position', label: 'Position', defaultWidth: 235, minWidth: 170, maxWidth: 450, mandatory: true },
-  { id: 'packageRange', label: 'Package Range', defaultWidth: 205, minWidth: 140, maxWidth: 340, mandatory: false },
-  { id: 'pLevel', label: 'Level', defaultWidth: 72, minWidth: 58, maxWidth: 100, mandatory: false },
-  { id: 'status', label: 'Status', defaultWidth: 105, minWidth: 90, maxWidth: 170, mandatory: false },
-  { id: 'assignee', label: 'Assignees', defaultWidth: 145, minWidth: 120, maxWidth: 260, mandatory: false },
-  { id: 'flag', label: 'Flags', defaultWidth: 105, minWidth: 85, maxWidth: 220, mandatory: false },
-  { id: 'cvCount', label: 'INT', defaultWidth: 58, minWidth: 52, maxWidth: 130, mandatory: false },
-  { id: 'extShortlistCount', label: 'EXT', defaultWidth: 58, minWidth: 52, maxWidth: 130, mandatory: false },
-  { id: 'serviceContributionScore', label: 'SC %', defaultWidth: 125, minWidth: 110, maxWidth: 180, mandatory: false }
-];
+  { id: 'client', label: 'Client', defaultWidth: 155, minWidth: 120, maxWidth: 300 },
+  { id: 'position', label: 'Position', defaultWidth: 270, minWidth: 170, maxWidth: 450 },
+  { id: 'packageRange', label: 'Package Range', defaultWidth: 205, minWidth: 140, maxWidth: 340 },
+  { id: 'pLevel', label: 'Level', defaultWidth: 72, minWidth: 58, maxWidth: 100 },
+  { id: 'status', label: 'Status', defaultWidth: 105, minWidth: 90, maxWidth: 170 },
+  { id: 'assignee', label: 'Assignees', defaultWidth: 255, minWidth: 130, maxWidth: 320 },
+  { id: 'flag', label: 'Flags', defaultWidth: 105, minWidth: 85, maxWidth: 220 },
+  { id: 'cvCount', label: 'INT', defaultWidth: 58, minWidth: 52, maxWidth: 130 },
+  { id: 'extShortlistCount', label: 'EXT', defaultWidth: 58, minWidth: 52, maxWidth: 130 },
+  { id: 'serviceContributionScore', label: 'SC %', defaultWidth: 125, minWidth: 110, maxWidth: 180 }
+].filter(col => SHOW_SC_SCORE || col.id !== 'serviceContributionScore');
 
 const DEFAULT_COL_WIDTHS = Object.fromEntries(COLUMN_CONFIG.map(col => [col.id, col.defaultWidth]));
-const DEFAULT_COL_VISIBILITY = Object.fromEntries(COLUMN_CONFIG.map(col => [col.id, true]));
-
-function ColumnVisibilityDropdown({ columns, visibility, onToggleVisibility, onResetLayout }) {
-  const [isOpen, setIsOpen] = useState(false);
-  const containerRef = useRef(null);
-
-  useEffect(() => {
-    const handleClickOutside = (e) => {
-      if (containerRef.current && !containerRef.current.contains(e.target)) {
-        setIsOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
-
-  const visibleCount = columns.filter(col => visibility[col.id] !== false).length;
-
-  return (
-    <div className="col-visibility-wrap" ref={containerRef}>
-      <button
-        type="button"
-        className="col-visibility-btn"
-        onClick={() => setIsOpen(!isOpen)}
-        title="Show or hide columns"
-        aria-label="Customize columns"
-      >
-        <SlidersHorizontal size={13} />
-        <span>Columns ({visibleCount}/{columns.length})</span>
-        <span className="col-visibility-arrow">▾</span>
-      </button>
-
-      {isOpen && (
-        <div className="col-visibility-dropdown">
-          <div className="col-visibility-header">
-            <span className="col-visibility-title">Toggle Columns</span>
-            <button
-              type="button"
-              className="col-visibility-reset-btn"
-              onClick={() => {
-                onResetLayout();
-                setIsOpen(false);
-              }}
-              title="Reset column widths and visibility to defaults"
-            >
-              <RotateCcw size={12} />
-              <span>Reset</span>
-            </button>
-          </div>
-          <div className="col-visibility-list">
-            {columns.map(col => {
-              const isChecked = visibility[col.id] !== false;
-              return (
-                <label
-                  key={col.id}
-                  className={`col-visibility-item ${col.mandatory ? 'col-visibility-item--disabled' : ''}`}
-                  title={col.mandatory ? `${col.label} is mandatory and cannot be hidden` : undefined}
-                >
-                  <input
-                    type="checkbox"
-                    checked={isChecked}
-                    disabled={col.mandatory}
-                    onChange={() => onToggleVisibility(col.id)}
-                  />
-                  <span className="col-visibility-label">{col.label}</span>
-                  {col.mandatory && <span className="col-visibility-badge">Locked</span>}
-                </label>
-              );
-            })}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
 const DEFAULT_FILTERS = {
   client: '',
   assignee: '',
@@ -960,14 +736,20 @@ const getStoredPositionsState = (key = DEFAULT_STORAGE_KEY) => {
   return null;
 };
 
+// Choosing one of these in one list of the overview page filters both lists
+const SHARED_FILTERS = ['flag', 'assignee', 'client'];
+
 // ---- Main Positions Component ----
-function Positions({ isEngagedMode = false }) {
+// `half`: one of the two lists on the overview page. It shows only a title and the table,
+// and takes its filters from the address so both lists always agree.
+function Positions({ isEngagedMode = false, half = false }) {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
-  useLiveRefresh();
+  useLiveRefresh(!half); // the overview page listens once for both lists
 
-  const storageKey = isEngagedMode ? 'confidentPositionsPageState' : DEFAULT_STORAGE_KEY;
+  const pageKey = isEngagedMode ? 'confidentPositionsPageState' : DEFAULT_STORAGE_KEY;
+  const storageKey = half ? `${pageKey}Half` : pageKey;
   const positionsQueryKey = useMemo(() => ['positions', isEngagedMode ? 'confident' : 'standard'], [isEngagedMode]);
   const setPositionsCache = (updater) => {
     queryClient.setQueryData(positionsQueryKey, updater);
@@ -975,12 +757,10 @@ function Positions({ isEngagedMode = false }) {
 
   const rootRef = useRef(null);
   const tableWrapperRef = useRef(null);
-  const searchContainerRef = useRef(null);
   const isRestoredRef = useRef(false);
   const scrollTimeoutRef = useRef(null);
   const lastScrollTimeRef = useRef(0);
 
-  const [isSearchDropdownOpen, setIsSearchDropdownOpen] = useState(false);
   const [loading, setLoading] = useState(true); // covers clients/tas/legend fetch only
   const [error, setError] = useState(null);
   const [clients, setClients] = useState([]);
@@ -990,7 +770,7 @@ function Positions({ isEngagedMode = false }) {
     const stored = getStoredPositionsState(storageKey);
     const initialFilters = {
       ...DEFAULT_FILTERS,
-      ...(stored?.filters || {})
+      ...((!half && stored?.filters) || {})
     };
     const statusParam = searchParams.get('status');
     if (statusParam !== null && statusParam !== '') {
@@ -1000,6 +780,7 @@ function Positions({ isEngagedMode = false }) {
     if (searchParam !== null && searchParam !== '') {
       initialFilters.search = searchParam;
     }
+    if (half) SHARED_FILTERS.forEach(key => { initialFilters[key] = searchParams.get(key) || ''; });
     return initialFilters;
   });
   const [viewMode, setViewMode] = useState(() => {
@@ -1007,7 +788,7 @@ function Positions({ isEngagedMode = false }) {
     return stored?.viewMode === 'grid' || stored?.viewMode === 'table' ? stored.viewMode : 'table';
   });
 
-  // Column width & visibility state for Optimised table
+  // Column width state for Optimised table
   const [colWidths, setColWidths] = useState(() => {
     const stored = getStoredPositionsState(storageKey);
     if (stored?.layoutVersion !== LAYOUT_VERSION) {
@@ -1019,16 +800,15 @@ function Positions({ isEngagedMode = false }) {
     };
   });
 
-  const [colVisibility, setColVisibility] = useState(() => {
-    const stored = getStoredPositionsState(storageKey);
-    if (stored?.layoutVersion !== LAYOUT_VERSION) {
-      return { ...DEFAULT_COL_VISIBILITY };
-    }
-    return {
-      ...DEFAULT_COL_VISIBILITY,
-      ...(stored?.colVisibility || {})
-    };
+  // Each person keeps their own row height on their device
+  const [rowSize, setRowSize] = useState(() => {
+    const stored = localStorage.getItem(ROW_SIZE_KEY);
+    return ROW_SIZES.includes(stored) ? stored : 'Normal';
   });
+  const chooseRowSize = (size) => {
+    setRowSize(size);
+    localStorage.setItem(ROW_SIZE_KEY, size);
+  };
 
   // Column resizing state ref
   const resizingColRef = useRef(null);
@@ -1068,21 +848,6 @@ function Positions({ isEngagedMode = false }) {
     window.addEventListener('mouseup', handleMouseUp);
   };
 
-  const handleToggleColumnVisibility = (colId) => {
-    const col = COLUMN_CONFIG.find(c => c.id === colId);
-    if (col?.mandatory) return; // cannot hide mandatory columns
-
-    setColVisibility(prev => ({
-      ...prev,
-      [colId]: prev[colId] === false ? true : false
-    }));
-  };
-
-  const handleResetLayout = () => {
-    setColWidths({ ...DEFAULT_COL_WIDTHS });
-    setColVisibility({ ...DEFAULT_COL_VISIBILITY });
-  };
-
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
@@ -1116,6 +881,8 @@ function Positions({ isEngagedMode = false }) {
     setDetailModalTab(tab);
   };
 
+  const handleRowClick = useRowClicks((pos, tab) => (isSelectMode ? handleToggleSelect(pos._id) : handleOpenDetails(pos, tab)));
+
   const handleCloseDetails = () => {
     setSelectedPosition(null);
     setDetailModalTab('details');
@@ -1147,16 +914,6 @@ function Positions({ isEngagedMode = false }) {
     queryFn: () => getPositions().then(res => res.data),
   });
 
-  useEffect(() => {
-    const handleClickOutside = (e) => {
-      if (searchContainerRef.current && !searchContainerRef.current.contains(e.target)) {
-        setIsSearchDropdownOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
-
   // ---- Data fetch (clients / TAs — unrelated to live updates) ----
   useEffect(() => {
     const fetchData = async () => {
@@ -1176,7 +933,7 @@ function Positions({ isEngagedMode = false }) {
     fetchData();
   }, []);
 
-  // Persist filters, viewMode, colWidths, and colVisibility to sessionStorage
+  // Persist filters, viewMode and colWidths to sessionStorage
   useEffect(() => {
     try {
       const existing = getStoredPositionsState(storageKey) || {};
@@ -1185,14 +942,13 @@ function Positions({ isEngagedMode = false }) {
         layoutVersion: LAYOUT_VERSION,
         filters,
         viewMode,
-        colWidths,
-        colVisibility
+        colWidths
       };
       sessionStorage.setItem(storageKey, JSON.stringify(nextState));
     } catch (e) {
       // ignore
     }
-  }, [filters, viewMode, colWidths, colVisibility, storageKey]);
+  }, [filters, viewMode, colWidths, storageKey]);
 
   const saveScrollState = (patch) => {
     try {
@@ -1249,7 +1005,7 @@ function Positions({ isEngagedMode = false }) {
     if (isRestoredRef.current) return;
     isRestoredRef.current = true;
 
-    const stored = getStoredPositionsState();
+    const stored = half ? null : getStoredPositionsState();
     if (!stored) return;
 
     requestAnimationFrame(() => {
@@ -1276,6 +1032,15 @@ function Positions({ isEngagedMode = false }) {
   };
 
   useEffect(() => {
+    if (half) {
+      const shared = {
+        status: normalizeStatusParam(searchParams.get('status')),
+        search: searchParams.get('search') || '',
+        ...Object.fromEntries(SHARED_FILTERS.map(key => [key, searchParams.get(key) || '']))
+      };
+      setFilters(prev => (Object.keys(shared).every(key => prev[key] === shared[key]) ? prev : { ...prev, ...shared }));
+      return;
+    }
     const statusParam = searchParams.get('status');
     if (statusParam !== null) {
       const normalized = normalizeStatusParam(statusParam);
@@ -1295,7 +1060,7 @@ function Positions({ isEngagedMode = false }) {
         return prev;
       });
     }
-  }, [searchParams]);
+  }, [searchParams, half]);
 
   const handleFilterChange = (field, value) => {
     setFilters(prev => ({ ...prev, [field]: value }));
@@ -1315,6 +1080,11 @@ function Positions({ isEngagedMode = false }) {
         nextParams.delete('search');
       }
       setSearchParams(nextParams, { replace: true });
+    } else if (half && SHARED_FILTERS.includes(field)) {
+      const nextParams = new URLSearchParams(searchParams);
+      if (value) nextParams.set(field, value);
+      else nextParams.delete(field);
+      setSearchParams(nextParams, { replace: true });
     }
   };
 
@@ -1324,7 +1094,6 @@ function Positions({ isEngagedMode = false }) {
     nextParams.delete('status');
     nextParams.delete('search');
     setSearchParams(nextParams, { replace: true });
-    setIsSearchDropdownOpen(false);
   };
 
   const computeFlagPopoverDirection = (triggerElement) => {
@@ -1343,6 +1112,17 @@ function Positions({ isEngagedMode = false }) {
 
   // ---- Filtering & Sorting ----
   const ARCHIVE_STATUSES = ['Placed', 'Lost', 'Hold'];
+
+  // Searched in all positions at once, so this list and the search box always agree.
+  // Words can be in any order: "Head marketing" finds "Head of Marketing".
+  const { items: globalMatches, similar: onlySimilar } = useMemo(
+    () => (filters.search.trim() ? searchList(allPositions, filters.search, positionText) : { items: [], similar: false }),
+    [allPositions, filters.search]
+  );
+  const searchedIds = useMemo(
+    () => (filters.search.trim() ? new Set(globalMatches.map(p => p._id)) : null),
+    [globalMatches, filters.search]
+  );
 
   const filteredPositions = useMemo(() => {
     let filtered = positions.filter(pos => {
@@ -1370,17 +1150,7 @@ function Positions({ isEngagedMode = false }) {
         matchesFlag = flags[filters.flag] !== null && flags[filters.flag] !== undefined;
       }
 
-      // Word-based matching: every word in the search box must appear
-      // somewhere across JO ID / position / client / assignee, independent of order.
-      // This is what lets "Head marketing" match "Head of Marketing" or searching by TA name.
-      const searchWords = filters.search.toLowerCase().split(/\s+/).filter(Boolean);
-      const matchesSearch = searchWords.length === 0 || searchWords.every(word =>
-        pos.jobOrderId.toLowerCase().includes(word) ||
-        pos.position.toLowerCase().includes(word) ||
-        (pos.client?.clientName || '').toLowerCase().includes(word) ||
-        (pos.assignee?.name || '').toLowerCase().includes(word) ||
-        (pos.parallelAssignees || []).some(pa => (pa?.name || '').toLowerCase().includes(word))
-      );
+      const matchesSearch = !searchedIds || searchedIds.has(pos._id);
 
       return matchesClient && matchesAssignee && matchesStatus &&
              matchesPLevel && matchesFlag && matchesSearch;
@@ -1402,46 +1172,7 @@ function Positions({ isEngagedMode = false }) {
     clientDecision.sort(sortAlpha);
 
     return [...focus, ...others, ...clientDecision];
-  }, [positions, filters]);
-
-  // Global matches across ALL positions for the instant search dropdown (Approach C)
-  const globalMatches = useMemo(() => {
-    if (!filters.search || !filters.search.trim()) return [];
-    const searchWords = filters.search.toLowerCase().split(/\s+/).filter(Boolean);
-    if (searchWords.length === 0) return [];
-
-    return allPositions.filter(pos => {
-      const joid = (pos.jobOrderId || '').toLowerCase();
-      const posTitle = (pos.position || '').toLowerCase();
-      const clientName = (pos.client?.clientName || '').toLowerCase();
-      const assigneeName = (pos.assignee?.name || '').toLowerCase();
-      const parallelNames = (pos.parallelAssignees || []).map(pa => (pa?.name || '').toLowerCase()).join(' ');
-
-      return searchWords.every(word =>
-        joid.includes(word) ||
-        posTitle.includes(word) ||
-        clientName.includes(word) ||
-        assigneeName.includes(word) ||
-        parallelNames.includes(word)
-      );
-    });
-  }, [allPositions, filters.search]);
-
-  const globalMatchesSummary = useMemo(() => {
-    const confident = globalMatches.filter(p => p.isEngaged).length;
-    const standard = globalMatches.filter(p => !p.isEngaged).length;
-    return { confident, standard, total: globalMatches.length };
-  }, [globalMatches]);
-
-  const handleSelectGlobalSearchResult = (pos) => {
-    setIsSearchDropdownOpen(false);
-    const isConfident = Boolean(pos.isEngaged);
-    if (isConfident === isEngagedMode) {
-      handleOpenDetails(pos, 'details');
-    } else {
-      navigate(isConfident ? `/confident-positions?search=${encodeURIComponent(pos.jobOrderId)}` : `/positions?search=${encodeURIComponent(pos.jobOrderId)}`);
-    }
-  };
+  }, [positions, filters, searchedIds]);
 
   // ---- CRUD handlers ----
 
@@ -1643,55 +1374,29 @@ function Positions({ isEngagedMode = false }) {
     setInlineCellValue('');
   };
 
-  const saveInlineCellEdit = async (pos) => {
-    if (!activeInlineCell || activeInlineCell.posId !== pos._id) return;
+  // Saves one changed cell and offers Undo, because clicking away also saves
+  const saveInlineCellEdit = async (pos, value) => {
     const { field } = activeInlineCell;
-
-    if (field === 'position') {
-      const trimmed = (inlineCellValue || '').trim();
-      if (!trimmed) {
-        alert('Position / Designation title is required');
-        return;
-      }
-      if (trimmed === pos.position) {
-        cancelInlineCellEdit();
-        return;
-      }
-      setSavingInlineCell(true);
-      try {
-        const res = await updatePosition(pos._id, { position: trimmed });
-        setPositionsCache(prev =>
-          (prev || []).map(p => (p._id === pos._id ? { ...p, ...res.data } : p))
-        );
-        invalidatePositionsCache();
-        cancelInlineCellEdit();
-      } catch (err) {
-        alert(err.response?.data?.error || 'Failed to update position title');
-      } finally {
-        setSavingInlineCell(false);
-      }
-    } else if (field === 'client') {
-      if (!inlineCellValue) {
-        alert('Please select a client');
-        return;
-      }
-      if (inlineCellValue === (pos.client?._id || '')) {
-        cancelInlineCellEdit();
-        return;
-      }
-      setSavingInlineCell(true);
-      try {
-        const res = await updatePosition(pos._id, { client: inlineCellValue });
-        setPositionsCache(prev =>
-          (prev || []).map(p => (p._id === pos._id ? { ...p, ...res.data } : p))
-        );
-        invalidatePositionsCache();
-        cancelInlineCellEdit();
-      } catch (err) {
-        alert(err.response?.data?.error || 'Failed to update client');
-      } finally {
-        setSavingInlineCell(false);
-      }
+    const before = field === 'client' ? pos.client?._id || '' : pos.position;
+    const next = value.trim();
+    if (!next || next === before) {
+      cancelInlineCellEdit();
+      return;
+    }
+    const write = async (newValue) => {
+      const res = await updatePosition(pos._id, { [field]: newValue });
+      setPositionsCache(prev => (prev || []).map(p => (p._id === pos._id ? { ...p, ...res.data } : p)));
+      invalidatePositionsCache();
+    };
+    setSavingInlineCell(true);
+    try {
+      await write(next);
+      cancelInlineCellEdit();
+      if (before) offerUndo(field === 'client' ? 'Client changed' : 'Name changed', () => write(before));
+    } catch (err) {
+      alert(err.response?.data?.error || 'The change was not saved. Please try again.');
+    } finally {
+      setSavingInlineCell(false);
     }
   };
 
@@ -1871,6 +1576,10 @@ function Positions({ isEngagedMode = false }) {
     try {
       await bulkUpdateEngagement([pos._id], targetEngagement);
       queryClient.invalidateQueries({ queryKey: ['positions'] });
+      offerUndo(targetEngagement ? 'Moved to Confident' : 'Removed from Confident', async () => {
+        await bulkUpdateEngagement([pos._id], !targetEngagement);
+        queryClient.invalidateQueries({ queryKey: ['positions'] });
+      });
     } catch (err) {
       setFeedbackToast({
         type: 'error',
@@ -1889,10 +1598,14 @@ function Positions({ isEngagedMode = false }) {
       .map(c => ({ value: c._id, label: c.clientName }));
   }, [clients, positions]);
 
-  const assigneeOptions = [
-    { value: 'unassigned', label: 'Unassigned' },
-    ...tas.map(ta => ({ value: ta._id, label: ta.name }))
-  ];
+  // When one TA is chosen: how many open positions they have in the other list
+  const chosenTa = !half && tas.find(ta => ta._id === filters.assignee);
+  const inOtherList = chosenTa
+    ? allPositions.filter(p => Boolean(p.isEngaged) !== isEngagedMode && !ARCHIVE_STATUSES.includes(p.status) &&
+        [p.assignee, ...(p.parallelAssignees || [])].some(ta => ta?._id === chosenTa._id)).length
+    : 0;
+
+  const assigneeOptions = taOptions(tas);
   const levelOptions = PLEVEL_OPTIONS.map(p => ({ value: p, label: p }));
   const flagOptions = FLAG_OPTIONS.map(f => ({ value: f.value, label: f.label }));
 
@@ -1908,26 +1621,47 @@ function Positions({ isEngagedMode = false }) {
     const sc = STATUS_COLORS[s] || { bg: '#e5e7eb', text: '#374151' };
     return { value: s, label: s, bg: sc.bg, text: sc.text };
   });
-  const rowLevelOptions = PLEVEL_OPTIONS.map(p => {
-    const lc = PLEVEL_COLORS[p];
-    return { value: p, label: p, bg: lc.bg, text: lc.text };
-  });
+  const rowLevelOptions = PLEVEL_OPTIONS.map(p => ({ value: p, label: p, ...PLEVEL_COLORS[p] }));
 
-  if (loading || positionsLoading) return <div className="positions-loading">Loading positions...</div>;
+  if (loading || positionsLoading) return <Skeleton page rows={12} />;
   if (error || positionsError) return <div className="positions-error">Error: {error || positionsError?.message}</div>;
 
   // ---- Grid view grouping: Fence positions pinned to the top regardless
   // of P-Level, everything else grouped by P-Level as before. ----
   const fencePositions = filteredPositions.filter(p => p.status === 'Fence');
   const nonFenceByLevel = (pl) => filteredPositions.filter(p => p.pLevel === pl && p.status !== 'Fence');
+  // The numbers run on from one group to the next, so the last one is the total
+  const firstNumberOf = (pl) => PLEVEL_OPTIONS
+    .slice(0, PLEVEL_OPTIONS.indexOf(pl))
+    .reduce((next, level) => next + nonFenceByLevel(level).length, fencePositions.length + 1);
 
   return (
-    <div ref={rootRef} className="positions">
+    <div ref={rootRef} className={half ? 'positions positions--half' : 'positions'}>
+      {half ? (
+        <h2 className="positions-half-title">
+          {isEngagedMode ? 'Confident' : 'Positions'}
+          <span className="positions-total">{filteredPositions.length}</span>
+        </h2>
+      ) : (
       <div className="positions-header">
         <div>
-          <h1>{isEngagedMode ? 'Confident Positions' : 'Positions'}</h1>
+          <PositionTabs />
+          <h1>
+            {isEngagedMode ? 'Confident Positions' : 'Positions'}
+            <span className="positions-total">{filteredPositions.length}</span>
+          </h1>
         </div>
         <div className="header-actions">
+          {viewMode === 'table' && (
+            <div className="row-sizes" role="group" aria-label="Row height">
+              {ROW_SIZES.map(size => (
+                <button key={size} type="button" aria-pressed={rowSize === size} className={rowSize === size ? 'has-pill' : ''} onClick={() => chooseRowSize(size)}>
+                  {rowSize === size && <TabPill group="rows" />}
+                  {size}
+                </button>
+              ))}
+            </div>
+          )}
           <button
             type="button"
             className={`btn-select-toggle ${isSelectMode ? 'active' : ''}`}
@@ -1944,18 +1678,20 @@ function Positions({ isEngagedMode = false }) {
           <div className="view-toggle">
             <button
               type="button"
-              className={`view-toggle-btn ${viewMode === 'table' ? 'active' : ''}`}
+              className={`view-toggle-btn ${viewMode === 'table' ? 'active has-pill' : ''}`}
               onClick={() => setViewMode('table')}
               title="Table view"
             >
+              {viewMode === 'table' && <TabPill group="position-view" />}
               <TableViewIcon /> Table
             </button>
             <button
               type="button"
-              className={`view-toggle-btn ${viewMode === 'grid' ? 'active' : ''}`}
+              className={`view-toggle-btn ${viewMode === 'grid' ? 'active has-pill' : ''}`}
               onClick={() => setViewMode('grid')}
               title="Grid view"
             >
+              {viewMode === 'grid' && <TabPill group="position-view" />}
               <GridViewIcon /> Grid
             </button>
           </div>
@@ -1964,6 +1700,7 @@ function Positions({ isEngagedMode = false }) {
           )}
         </div>
       </div>
+      )}
 
       {feedbackToast && (
         <div className={`engagement-toast ${feedbackToast.type}`}>
@@ -2012,151 +1749,21 @@ function Positions({ isEngagedMode = false }) {
         </div>
       )}
 
+      {!half && (
       <div className="filters-bar">
-        <div className="filter-search-container" ref={searchContainerRef}>
-          <div className="filter-search-input-wrap">
-            <input
-              type="text"
-              name="positions_filter_search"
-              autoComplete="off"
-              autoCorrect="off"
-              autoCapitalize="off"
-              spellCheck="false"
-              data-lpignore="true"
-              placeholder="Search by JO ID, Client, Designation or Assignee..."
-              value={filters.search}
-              onChange={(e) => {
-                handleFilterChange('search', e.target.value);
-                setIsSearchDropdownOpen(true);
-              }}
-              onFocus={() => {
-                if (filters.search && filters.search.trim().length > 0) {
-                  setIsSearchDropdownOpen(true);
-                }
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  setIsSearchDropdownOpen(false);
-                }
-              }}
-              className="filter-search"
-            />
-            {filters.search && (
-              <button
-                type="button"
-                className="filter-search-clear-btn"
-                onClick={() => {
-                  handleFilterChange('search', '');
-                  setIsSearchDropdownOpen(false);
-                }}
-                title="Clear search"
-              >
-                ✕
-              </button>
-            )}
-          </div>
-
-          {/* Global Quick-Search Dropdown (Approach C) */}
-          {isSearchDropdownOpen && filters.search && filters.search.trim().length > 0 && (
-            <div className="global-search-dropdown" onClick={(e) => e.stopPropagation()}>
-              <div className="global-search-header">
-                <span className="global-search-title">Global Positions Search</span>
-                <div className="global-search-stats">
-                  <span className="search-stat search-stat--standard">
-                    Standard: <strong>{globalMatchesSummary.standard}</strong>
-                  </span>
-                  <span className="search-stat search-stat--confident">
-                    <Star size={12} className="fill-amber-400 text-amber-500" />
-                    Confident: <strong>{globalMatchesSummary.confident}</strong>
-                  </span>
-                </div>
-              </div>
-
-              <div className="global-search-results">
-                {globalMatches.length === 0 ? (
-                  <div className="global-search-empty">
-                    No positions found matching "{filters.search}" in Standard or Confident.
-                  </div>
-                ) : (
-                  globalMatches.slice(0, 15).map(p => {
-                    const isConfident = Boolean(p.isEngaged);
-                    const isInCurrentTab = isConfident === isEngagedMode;
-                    const statusColor = STATUS_COLORS[p.status] || { bg: '#f3f4f6', text: '#374151' };
-                    return (
-                      <div
-                        key={p._id}
-                        className={`global-search-item ${isInCurrentTab ? 'item-current-tab' : 'item-other-tab'}`}
-                        onClick={() => handleSelectGlobalSearchResult(p)}
-                      >
-                        <div className="global-search-item-left">
-                          <span className={`search-pos-badge ${isConfident ? 'search-pos-badge--confident' : 'search-pos-badge--standard'}`}>
-                            {isConfident ? (
-                              <>
-                                <Star size={11} className="fill-amber-400 text-amber-500" />
-                                Confident
-                              </>
-                            ) : (
-                              'Standard'
-                            )}
-                          </span>
-                          <span className="global-search-joid">{p.jobOrderId}</span>
-                          <span className="global-search-pos-name" title={p.position}>{p.position}</span>
-                          <span className="global-search-client">· {p.client?.clientName || '—'}</span>
-                        </div>
-
-                        <div className="global-search-item-right">
-                          {p.assignee?.name && (
-                            <span className="global-search-assignee">{p.assignee.name}</span>
-                          )}
-                          <span
-                            className="global-search-status"
-                            style={{
-                              background: statusColor.bg,
-                              color: statusColor.text
-                            }}
-                          >
-                            {p.status}
-                          </span>
-                          <span className="global-search-action-hint">
-                            {isInCurrentTab ? 'Open details' : (isConfident ? 'Go to Confident →' : 'Go to Positions →')}
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-                {globalMatches.length > 15 && (
-                  <div className="global-search-more-hint">
-                    Showing first 15 of {globalMatches.length} total matches across both tabs.
-                  </div>
-                )}
-              </div>
-
-              <div className="global-search-footer">
-                <button
-                  type="button"
-                  className="global-search-filter-current-btn"
-                  onClick={() => setIsSearchDropdownOpen(false)}
-                >
-                  Filter current view only (Esc)
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
+        <PositionSearch
+          value={filters.search}
+          onChange={text => handleFilterChange('search', text)}
+          matches={globalMatches}
+          similar={onlySimilar}
+          statusColors={STATUS_COLORS}
+          onOpen={p => handleOpenDetails(p, 'details')}
+        />
         <div className="filters-group">
           <HeaderFilter options={clientOptions} value={filters.client} onChange={(v) => handleFilterChange('client', v)} allLabel="All" label="Client" showLabel searchable />
           <HeaderFilter options={filterStatusOptions} value={filters.status} onChange={(v) => handleFilterChange('status', v)} allLabel="All" label="Status" showLabel />
-          <HeaderFilter options={assigneeOptions} value={filters.assignee} onChange={(v) => handleFilterChange('assignee', v)} allLabel="All" label="Assignee" showLabel searchable />
+          <HeaderFilter options={assigneeOptions} value={filters.assignee} onChange={(v) => handleFilterChange('assignee', v)} allLabel="All" label="TA" showLabel />
           <HeaderFilter options={flagOptions} value={filters.flag} onChange={(v) => handleFilterChange('flag', v)} allLabel="All" label="Flag" showLabel />
-          {viewMode === 'table' && (
-            <ColumnVisibilityDropdown
-              columns={COLUMN_CONFIG}
-              visibility={colVisibility}
-              onToggleVisibility={handleToggleColumnVisibility}
-              onResetLayout={handleResetLayout}
-            />
-          )}
           {(filters.client || filters.pLevel || filters.status || filters.assignee || filters.flag || filters.search) && (
             <button
               type="button"
@@ -2168,9 +1775,21 @@ function Positions({ isEngagedMode = false }) {
           )}
         </div>
       </div>
+      )}
+
+      {inOtherList > 0 && (
+        <p className="also-in" role="status">
+          {chosenTa.name} also has <b>{inOtherList}</b> {isEngagedMode ? '' : 'confident '}{inOtherList === 1 ? 'position' : 'positions'}{isEngagedMode ? ' in Positions' : ''}.
+          <Link to={`/positions-overview?assignee=${chosenTa._id}`}>Show both lists</Link>
+        </p>
+      )}
+
+      {onlySimilar && filteredPositions.length > 0 && (
+        <p className="search-hint" role="status">Nothing is spelled &quot;{filters.search.trim()}&quot;. These look similar.</p>
+      )}
 
       {viewMode === 'table' ? (
-        <div className="positions-table-panel">
+        <div className="positions-table-panel" data-rows={half ? 'Compact' : rowSize}>
           <div
             ref={tableWrapperRef}
             className="table-wrapper"
@@ -2183,8 +1802,8 @@ function Positions({ isEngagedMode = false }) {
             <table className="positions-table">
               <colgroup>
                 {isSelectMode && <col style={{ width: '48px' }} />}
+                <col style={{ width: `${NUMBER_COL_WIDTH}px` }} />
                 {COLUMN_CONFIG.map(col => {
-                  if (colVisibility[col.id] === false) return null;
                   const width = colWidths[col.id] || col.defaultWidth;
                   return <col key={col.id} style={{ width: `${width}px` }} />;
                 })}
@@ -2208,146 +1827,121 @@ function Positions({ isEngagedMode = false }) {
                     </th>
                   )}
 
-                  {colVisibility.jobOrderId !== false && (
-                    <th className="th-sticky-1" style={{ left: isSelectMode ? '48px' : '0px' }}>
-                      <span className="th-content">JO ID</span>
-                      <div
-                        className="col-resizer"
-                        onMouseDown={(e) => handleStartResize(e, 'jobOrderId')}
-                        title="Drag to resize"
-                      />
-                    </th>
-                  )}
+                  <th className="th-sticky-1 row-number" style={{ left: isSelectMode ? '48px' : '0px' }}>
+                    <span className="th-content">No.</span>
+                  </th>
 
-                  {colVisibility.client !== false && (
-                    <th
-                      className="th-sticky-2 th-with-filter"
-                      style={{
-                        left: `${(isSelectMode ? 48 : 0) + (colVisibility.jobOrderId !== false ? (colWidths.jobOrderId || 82) : 0)}px`
-                      }}
-                    >
-                      <div className="th-content">
-                        <span>Client</span>
-                        <HeaderFilter options={clientOptions} value={filters.client} onChange={(v) => handleFilterChange('client', v)} allLabel="All" label="Client" />
-                      </div>
-                      <div
-                        className="col-resizer"
-                        onMouseDown={(e) => handleStartResize(e, 'client')}
-                        title="Drag to resize"
-                      />
-                    </th>
-                  )}
+                  <th
+                    className="th-sticky-2 th-with-filter"
+                    style={{
+                      left: `${(isSelectMode ? 48 : 0) + NUMBER_COL_WIDTH}px`
+                    }}
+                  >
+                    <div className="th-content">
+                      <span>Client</span>
+                      <HeaderFilter options={clientOptions} value={filters.client} onChange={(v) => handleFilterChange('client', v)} allLabel="All" label="Client" />
+                    </div>
+                    <div
+                      className="col-resizer"
+                      onMouseDown={(e) => handleStartResize(e, 'client')}
+                      title="Drag to resize"
+                    />
+                  </th>
 
-                  {colVisibility.position !== false && (
-                    <th
-                      className="th-sticky-3"
-                      style={{
-                        left: `${
-                          (isSelectMode ? 48 : 0) +
-                          (colVisibility.jobOrderId !== false ? (colWidths.jobOrderId || 82) : 0) +
-                          (colVisibility.client !== false ? (colWidths.client || 155) : 0)
-                        }px`
-                      }}
-                    >
-                      <span className="th-content">Position</span>
-                      <div
-                        className="col-resizer"
-                        onMouseDown={(e) => handleStartResize(e, 'position')}
-                        title="Drag to resize"
-                      />
-                    </th>
-                  )}
+                  <th
+                    className="th-sticky-3"
+                    style={{
+                      left: `${
+                        (isSelectMode ? 48 : 0) +
+                        NUMBER_COL_WIDTH +
+                        (colWidths.client || 155)
+                      }px`
+                    }}
+                  >
+                    <span className="th-content">Position</span>
+                    <div
+                      className="col-resizer"
+                      onMouseDown={(e) => handleStartResize(e, 'position')}
+                      title="Drag to resize"
+                    />
+                  </th>
 
-                  {colVisibility.packageRange !== false && (
-                    <th>
-                      <span className="th-content">Package Range</span>
-                      <div
-                        className="col-resizer"
-                        onMouseDown={(e) => handleStartResize(e, 'packageRange')}
-                        title="Drag to resize"
-                      />
-                    </th>
-                  )}
+                  <th>
+                    <span className="th-content">Package Range</span>
+                    <div
+                      className="col-resizer"
+                      onMouseDown={(e) => handleStartResize(e, 'packageRange')}
+                      title="Drag to resize"
+                    />
+                  </th>
 
-                  {colVisibility.pLevel !== false && (
-                    <th className="th-with-filter">
-                      <div className="th-content">
-                        <span>Level</span>
-                        <HeaderFilter options={levelOptions} value={filters.pLevel} onChange={(v) => handleFilterChange('pLevel', v)} allLabel="All" label="Level" />
-                      </div>
-                      <div
-                        className="col-resizer"
-                        onMouseDown={(e) => handleStartResize(e, 'pLevel')}
-                        title="Drag to resize"
-                      />
-                    </th>
-                  )}
+                  <th className="th-with-filter">
+                    <div className="th-content">
+                      <span>Level</span>
+                      <HeaderFilter options={levelOptions} value={filters.pLevel} onChange={(v) => handleFilterChange('pLevel', v)} allLabel="All" label="Level" />
+                    </div>
+                    <div
+                      className="col-resizer"
+                      onMouseDown={(e) => handleStartResize(e, 'pLevel')}
+                      title="Drag to resize"
+                    />
+                  </th>
 
-                  {colVisibility.status !== false && (
-                    <th className="th-with-filter">
-                      <div className="th-content">
-                        <span>Status</span>
-                        <HeaderFilter options={filterStatusOptions} value={filters.status} onChange={(v) => handleFilterChange('status', v)} allLabel="All" label="Status" />
-                      </div>
-                      <div
-                        className="col-resizer"
-                        onMouseDown={(e) => handleStartResize(e, 'status')}
-                        title="Drag to resize"
-                      />
-                    </th>
-                  )}
+                  <th className="th-with-filter">
+                    <div className="th-content">
+                      <span>Status</span>
+                      <HeaderFilter options={filterStatusOptions} value={filters.status} onChange={(v) => handleFilterChange('status', v)} allLabel="All" label="Status" />
+                    </div>
+                    <div
+                      className="col-resizer"
+                      onMouseDown={(e) => handleStartResize(e, 'status')}
+                      title="Drag to resize"
+                    />
+                  </th>
 
-                  {colVisibility.assignee !== false && (
-                    <th className="th-with-filter">
-                      <div className="th-content">
-                        <span>Assignees</span>
-                        <HeaderFilter options={assigneeOptions} value={filters.assignee} onChange={(v) => handleFilterChange('assignee', v)} allLabel="All" label="Assignee" />
-                      </div>
-                      <div
-                        className="col-resizer"
-                        onMouseDown={(e) => handleStartResize(e, 'assignee')}
-                        title="Drag to resize"
-                      />
-                    </th>
-                  )}
+                  <th className="th-with-filter">
+                    <div className="th-content">
+                      <span>Assignees</span>
+                      <HeaderFilter options={assigneeOptions} value={filters.assignee} onChange={(v) => handleFilterChange('assignee', v)} allLabel="All" label="TA" />
+                    </div>
+                    <div
+                      className="col-resizer"
+                      onMouseDown={(e) => handleStartResize(e, 'assignee')}
+                      title="Drag to resize"
+                    />
+                  </th>
 
-                  {colVisibility.flag !== false && (
-                    <th className="th-with-filter">
-                      <div className="th-content">
-                        <span>Flags</span>
-                        <HeaderFilter options={flagOptions} value={filters.flag} onChange={(v) => handleFilterChange('flag', v)} allLabel="All" label="Flag" />
-                      </div>
-                      <div
-                        className="col-resizer"
-                        onMouseDown={(e) => handleStartResize(e, 'flag')}
-                        title="Drag to resize"
-                      />
-                    </th>
-                  )}
+                  <th className="th-with-filter">
+                    <div className="th-content">
+                      <span>Flags</span>
+                      <HeaderFilter options={flagOptions} value={filters.flag} onChange={(v) => handleFilterChange('flag', v)} allLabel="All" label="Flag" />
+                    </div>
+                    <div
+                      className="col-resizer"
+                      onMouseDown={(e) => handleStartResize(e, 'flag')}
+                      title="Drag to resize"
+                    />
+                  </th>
 
-                  {colVisibility.cvCount !== false && (
-                    <th>
-                      <span className="th-content">INT</span>
-                      <div
-                        className="col-resizer"
-                        onMouseDown={(e) => handleStartResize(e, 'cvCount')}
-                        title="Drag to resize"
-                      />
-                    </th>
-                  )}
+                  <th className="th-number">
+                    <span className="th-content">INT</span>
+                    <div
+                      className="col-resizer"
+                      onMouseDown={(e) => handleStartResize(e, 'cvCount')}
+                      title="Drag to resize"
+                    />
+                  </th>
 
-                  {colVisibility.extShortlistCount !== false && (
-                    <th>
-                      <span className="th-content">EXT</span>
-                      <div
-                        className="col-resizer"
-                        onMouseDown={(e) => handleStartResize(e, 'extShortlistCount')}
-                        title="Drag to resize"
-                      />
-                    </th>
-                  )}
+                  <th className="th-number">
+                    <span className="th-content">EXT</span>
+                    <div
+                      className="col-resizer"
+                      onMouseDown={(e) => handleStartResize(e, 'extShortlistCount')}
+                      title="Drag to resize"
+                    />
+                  </th>
 
-                  {colVisibility.serviceContributionScore !== false && (
+                  {SHOW_SC_SCORE && (
                     <th
                       title="Manual Service Contribution score. Enter a percentage based on how well the team has served this client."
                     >
@@ -2364,20 +1958,20 @@ function Positions({ isEngagedMode = false }) {
               <tbody>
                 {filteredPositions.length === 0 ? (
                   <tr>
-                    <td colSpan={(isSelectMode ? 1 : 0) + COLUMN_CONFIG.filter(c => colVisibility[c.id] !== false).length} className="no-rows">
+                    <td colSpan={(isSelectMode ? 2 : 1) + COLUMN_CONFIG.length} className="no-rows">
                       No positions found
                     </td>
                   </tr>
                 ) : (
-                  filteredPositions.map(pos => {
+                  filteredPositions.map((pos, index) => {
                     const flagEntries = pos.flags ? Object.entries(pos.flags).filter(([, f]) => f !== null) : [];
                     const isUpdating = updatingId === pos._id;
                     const isEditingClient = activeInlineCell?.posId === pos._id && activeInlineCell?.field === 'client';
                     const isEditingPosition = activeInlineCell?.posId === pos._id && activeInlineCell?.field === 'position';
 
-                    const selectLeft = isSelectMode ? 48 : 0;
-                    const stickyClientLeft = selectLeft + (colVisibility.jobOrderId !== false ? (colWidths.jobOrderId || 82) : 0);
-                    const stickyPosLeft = stickyClientLeft + (colVisibility.client !== false ? (colWidths.client || 155) : 0);
+                    const numberLeft = isSelectMode ? 48 : 0;
+                    const stickyClientLeft = numberLeft + NUMBER_COL_WIDTH;
+                    const stickyPosLeft = stickyClientLeft + (colWidths.client || 155);
 
                     const formattedPkg = formatSalary(pos.salary, pos.packageRange) || '—';
                     const rawScInput = localScScores[pos._id] !== undefined
@@ -2399,7 +1993,7 @@ function Positions({ isEngagedMode = false }) {
                       : '';
 
                     return (
-                      <tr key={pos._id} className={selectedPositionIds.has(pos._id) ? 'row-selected' : ''}>
+                      <tr key={pos._id} className={selectedPositionIds.has(pos._id) ? 'row-selected' : ''} onClickCapture={e => handleRowClick(e, pos)}>
                         {isSelectMode && (
                           <td className="td-sticky-select" onClick={(e) => e.stopPropagation()}>
                             <input
@@ -2411,240 +2005,174 @@ function Positions({ isEngagedMode = false }) {
                           </td>
                         )}
 
-                        {colVisibility.jobOrderId !== false && (
-                          <td className="td-sticky-1" style={{ left: `${selectLeft}px` }}>
-                            <div className="jo-cell-content">
-                              <button
-                                type="button"
-                                className={`quick-confidence-star-btn ${pos.isEngaged ? 'active' : ''}`}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleQuickToggleConfidence(pos);
-                                }}
-                                title={pos.isEngaged ? "Confident Position (Click to remove)" : "Click to mark as Confident Position"}
-                              >
-                                <Star
-                                  size={14}
-                                  className={`quick-confidence-star-icon ${pos.isEngaged ? 'star-filled' : 'star-outline'}`}
-                                />
-                              </button>
-                              <Link to={`/positions/${pos._id}`} className="jo-link">{pos.jobOrderId}</Link>
-                              {(pos.isReactivated || pos.status === 'Reactivated') && (
-                                <span className="reactivated-tag" title="Reactivated Requirement">↻</span>
-                              )}
-                            </div>
-                          </td>
-                        )}
-
-                        {colVisibility.client !== false && (
-                          <td
-                            className={`td-sticky-2 td-inline-editable ${isEditingClient ? 'td-inline-editable--active' : ''}`}
-                            style={{ left: `${stickyClientLeft}px` }}
+                        <td className="td-sticky-1 row-number" style={{ left: `${numberLeft}px` }}>
+                          <div className="row-number-content">
+                          <button
+                            type="button"
+                            className={`quick-confidence-star-btn ${pos.isEngaged ? 'active' : ''}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleQuickToggleConfidence(pos);
+                            }}
+                            title={pos.isEngaged ? "Confident Position (Click to remove)" : "Click to mark as Confident Position"}
                           >
-                            {isEditingClient ? (
-                              <div className="inline-cell-editor" onClick={(e) => e.stopPropagation()}>
-                                <select
-                                  className="inline-edit-input inline-edit-select"
-                                  value={inlineCellValue}
-                                  autoFocus
-                                  disabled={savingInlineCell}
-                                  onChange={(e) => setInlineCellValue(e.target.value)}
-                                  onKeyDown={(e) => {
-                                    if (e.key === 'Enter') saveInlineCellEdit(pos);
-                                    if (e.key === 'Escape') cancelInlineCellEdit();
-                                  }}
-                                >
-                                  <option value="">— Select client —</option>
-                                  {clients.map(c => (
-                                    <option key={c._id} value={c._id}>{c.clientName}</option>
-                                  ))}
-                                </select>
-                                <button
-                                  type="button"
-                                  className="inline-cell-btn inline-cell-btn--save"
-                                  onClick={() => saveInlineCellEdit(pos)}
-                                  disabled={savingInlineCell}
-                                  title="Save (Enter)"
-                                >
-                                  ✓
-                                </button>
-                                <button
-                                  type="button"
-                                  className="inline-cell-btn inline-cell-btn--cancel"
-                                  onClick={cancelInlineCellEdit}
-                                  disabled={savingInlineCell}
-                                  title="Cancel (Esc)"
-                                >
-                                  ✕
-                                </button>
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                className="inline-cell-trigger client-name-trigger"
-                                onClick={() => startInlineCellEdit(pos, 'client')}
-                                title={`${pos.client?.clientName || '—'} — click to edit client`}
-                              >
-                                <span className="text-ellipsis client-name-text">{pos.client?.clientName || '—'}</span>
-                                <span className="inline-cell-hover-icon">✏️</span>
-                              </button>
-                            )}
-                          </td>
-                        )}
+                            <Star
+                              size={14}
+                              className={`quick-confidence-star-icon ${pos.isEngaged ? 'star-filled' : 'star-outline'}`}
+                            />
+                          </button>
+                            {index + 1}
+                          </div>
+                        </td>
 
-                        {colVisibility.position !== false && (
-                          <td
-                            className={`td-sticky-3 td-inline-editable ${isEditingPosition ? 'td-inline-editable--active' : ''}`}
-                            style={{ left: `${stickyPosLeft}px` }}
-                          >
-                            {isEditingPosition ? (
-                              <div className="inline-cell-editor" onClick={(e) => e.stopPropagation()}>
-                                <input
-                                  type="text"
-                                  className="inline-edit-input"
-                                  value={inlineCellValue}
-                                  autoFocus
-                                  disabled={savingInlineCell}
-                                  onChange={(e) => setInlineCellValue(e.target.value)}
-                                  onKeyDown={(e) => {
-                                    if (e.key === 'Enter') saveInlineCellEdit(pos);
-                                    if (e.key === 'Escape') cancelInlineCellEdit();
-                                  }}
-                                  placeholder="Position title"
-                                />
-                                <button
-                                  type="button"
-                                  className="inline-cell-btn inline-cell-btn--save"
-                                  onClick={() => saveInlineCellEdit(pos)}
-                                  disabled={savingInlineCell}
-                                  title="Save (Enter)"
-                                >
-                                  ✓
-                                </button>
-                                <button
-                                  type="button"
-                                  className="inline-cell-btn inline-cell-btn--cancel"
-                                  onClick={cancelInlineCellEdit}
-                                  disabled={savingInlineCell}
-                                  title="Cancel (Esc)"
-                                >
-                                  ✕
-                                </button>
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                className="inline-cell-trigger position-name-trigger"
-                                onClick={() => startInlineCellEdit(pos, 'position')}
-                                title={`${pos.position} — click to edit`}
-                              >
-                                <span className="text-ellipsis position-name-text">{pos.position}</span>
-                                <span className="inline-cell-hover-icon">✏️</span>
-                              </button>
-                            )}
-                          </td>
-                        )}
-
-                        {colVisibility.packageRange !== false && (
-                          <td className="td-package-range">
+                        <td
+                          className="td-sticky-2 td-inline-editable"
+                          style={{ left: `${stickyClientLeft}px` }}
+                        >
+                          {isEditingClient ? (
+                            <select
+                              className="inline-edit-input client-name-text"
+                              aria-label="Client"
+                              value={inlineCellValue}
+                              autoFocus
+                              disabled={savingInlineCell}
+                              onFocus={(e) => { try { e.currentTarget.showPicker(); } catch { /* the list opens on the next click */ } }}
+                              onChange={(e) => { setInlineCellValue(e.target.value); saveInlineCellEdit(pos, e.target.value); }}
+                              onKeyDown={(e) => { if (e.key === 'Escape') cancelInlineCellEdit(); }}
+                              onBlur={() => { if (!savingInlineCell) cancelInlineCellEdit(); }}
+                            >
+                              {!inlineCellValue && <option value="">Choose a client</option>}
+                              {clients.map(c => (
+                                <option key={c._id} value={c._id}>{c.clientName}</option>
+                              ))}
+                            </select>
+                          ) : (
                             <button
                               type="button"
-                              className="salary-cell-view-btn"
-                              onClick={() => {
-                                setTempSalaryModalData({
-                                  salary: pos.salary,
-                                  packageRange: pos.packageRange
-                                });
-                                setSalaryModalPosition(pos);
-                              }}
-                              title={formattedPkg !== '—' ? `${formattedPkg} — click to view or edit salary package` : 'Click to view or edit salary package'}
+                              className="inline-cell-trigger client-name-trigger"
+                              onClick={() => startInlineCellEdit(pos, 'client')}
+                              title={`${pos.client?.clientName || '—'} — double-click to edit`}
                             >
-                              <span className="package-range-value">{formattedPkg}</span>
-                              <span className="salary-cell-hover-icon">✏️</span>
+                              <span className="text-ellipsis client-name-text">{pos.client?.clientName || '—'}</span>
                             </button>
-                          </td>
-                        )}
+                          )}
+                        </td>
 
-                        {colVisibility.pLevel !== false && (
-                          <td className="td-dropdown">
-                            <InlineDropdown value={pos.pLevel} options={rowLevelOptions} onChange={(v) => handleDirectUpdate(pos, 'pLevel', v)} disabled={isUpdating} shape="circle" />
-                          </td>
-                        )}
-
-                        {colVisibility.status !== false && (
-                          <td className="td-dropdown">
-                            <InlineDropdown value={pos.status} options={rowStatusOptions} onChange={(v) => handleDirectUpdate(pos, 'status', v)} disabled={isUpdating} shape="pill" />
-                          </td>
-                        )}
-
-                        {colVisibility.assignee !== false && (
-                          <td className="td-dropdown">
-                            <CompactAssigneesCell
-                              pos={pos}
-                              tas={tas}
-                              onPrimaryAssign={(p, newId) => handlePrimaryAssign(p, newId)}
-                              onParallelAssign={(p, newIds) => handleParallelAssign(p, newIds)}
-                              disabled={isUpdating}
+                        <td
+                          className="td-sticky-3 td-inline-editable"
+                          style={{ left: `${stickyPosLeft}px` }}
+                        >
+                          {isEditingPosition ? (
+                            <input
+                              type="text"
+                              className="inline-edit-input position-name-text"
+                              aria-label="Position name"
+                              value={inlineCellValue}
+                              autoFocus
+                              readOnly={savingInlineCell}
+                              onChange={(e) => setInlineCellValue(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') e.currentTarget.blur(); // leaving the cell saves it
+                                if (e.key === 'Escape') {
+                                  e.currentTarget.dataset.cancelled = 'yes';
+                                  cancelInlineCellEdit();
+                                }
+                              }}
+                              onBlur={(e) => { if (!e.currentTarget.dataset.cancelled) saveInlineCellEdit(pos, inlineCellValue); }}
                             />
-                          </td>
-                        )}
+                          ) : (
+                            <button
+                              type="button"
+                              className="inline-cell-trigger position-name-trigger"
+                              onClick={() => startInlineCellEdit(pos, 'position')}
+                              title={`${pos.position} — double-click to edit`}
+                            >
+                              <span className="text-ellipsis position-name-text">{pos.position}</span>
+                            </button>
+                          )}
+                          <div className="position-jo">
+                            <span className="jo-link">{pos.jobOrderId}</span>
+                            {(pos.isReactivated || pos.status === 'Reactivated') && (
+                              <span className="reactivated-tag" title="Reactivated Requirement">↻</span>
+                            )}
+                          </div>
+                        </td>
 
-                        {colVisibility.flag !== false && (
-                          <td className="td-dropdown">
-                            <div className="flags-cell">
-                              {flagEntries.slice(0, 1).map(([flagKey, flag]) => {
-                                const popoverKey = `${pos._id}:${flagKey}`;
-                                const currentMode = pos.flagOverrides?.[flagKey] || 'auto';
-                                const isOpen = flagPopoverId === popoverKey;
-                                const direction = flagPopoverDirection[popoverKey] || 'down';
-                                return (
-                                  <div className="flag-badge-wrap" key={flagKey}>
-                                    <button type="button" className="flag-badge-btn" onClick={(e) => {
-                                      if (flagPopoverId === popoverKey) setFlagPopoverId(null);
-                                      else {
-                                        const dir = computeFlagPopoverDirection(e.currentTarget);
-                                        setFlagPopoverDirection(prev => ({ ...prev, [popoverKey]: dir }));
-                                        setFlagPopoverId(popoverKey);
-                                      }
-                                    }} title={`${flag.label} — click to change`}>
-                                      <FlagBadge flag={flag} />
-                                    </button>
-                                    {isOpen && (
-                                      <>
-                                        <div className="popover-backdrop" onClick={() => setFlagPopoverId(null)} />
-                                        <div className={`flag-popover flag-popover--${direction}`}>
-                                          <div className="flag-popover-title">{flag.label}</div>
-                                          {['auto', 'on', 'off'].map(mode => (
-                                            <button key={mode} className={`flag-popover-option ${currentMode === mode ? 'selected' : ''}`} onClick={() => handleFlagOverrideChange(pos, flagKey, mode)}>
-                                              {mode === 'auto' ? 'Auto (default)' : mode === 'on' ? 'Force On' : 'Turn Off'}
-                                            </button>
-                                          ))}
-                                        </div>
-                                      </>
-                                    )}
-                                  </div>
-                                );
-                              })}
-                              {flagEntries.length > 1 && (
-                                <button
-                                  type="button"
-                                  className="flags-more-btn"
-                                  onClick={(e) => {
-                                    const manageKey = `${pos._id}:manage`;
-                                    if (flagPopoverId === manageKey) setFlagPopoverId(null);
+                        <td className="td-package-range">
+                          <button
+                            type="button"
+                            className="salary-cell-view-btn"
+                            onClick={() => {
+                              setTempSalaryModalData({
+                                salary: pos.salary,
+                                packageRange: pos.packageRange
+                              });
+                              setSalaryModalPosition(pos);
+                            }}
+                            title={formattedPkg !== '—' ? `${formattedPkg} — double-click to edit` : 'Double-click to add the package'}
+                          >
+                            <span className="package-range-value">{formattedPkg}</span>
+                          </button>
+                        </td>
+
+                        <td className="td-dropdown">
+                          <InlineDropdown value={pos.pLevel} options={rowLevelOptions} onChange={(v) => handleDirectUpdate(pos, 'pLevel', v)} disabled={isUpdating} shape="circle" />
+                        </td>
+
+                        <td className="td-dropdown">
+                          <InlineDropdown value={pos.status} options={rowStatusOptions} onChange={(v) => handleDirectUpdate(pos, 'status', v)} disabled={isUpdating} shape="pill" />
+                        </td>
+
+                        <td className="td-dropdown">
+                          <CompactAssigneesCell
+                            pos={pos}
+                            tas={tas}
+                            onPrimaryAssign={(p, newId) => handlePrimaryAssign(p, newId)}
+                            onParallelAssign={(p, newIds) => handleParallelAssign(p, newIds)}
+                            disabled={isUpdating}
+                          />
+                        </td>
+
+                        <td className="td-dropdown">
+                          <div className="flags-cell">
+                            {flagEntries.slice(0, 1).map(([flagKey, flag]) => {
+                              const popoverKey = `${pos._id}:${flagKey}`;
+                              const currentMode = pos.flagOverrides?.[flagKey] || 'auto';
+                              const isOpen = flagPopoverId === popoverKey;
+                              const direction = flagPopoverDirection[popoverKey] || 'down';
+                              return (
+                                <div className="flag-badge-wrap" key={flagKey}>
+                                  <button type="button" className="flag-badge-btn" onClick={(e) => {
+                                    if (flagPopoverId === popoverKey) setFlagPopoverId(null);
                                     else {
                                       const dir = computeFlagPopoverDirection(e.currentTarget);
-                                      setFlagPopoverDirection(prev => ({ ...prev, [manageKey]: dir }));
-                                      setFlagPopoverId(manageKey);
+                                      setFlagPopoverDirection(prev => ({ ...prev, [popoverKey]: dir }));
+                                      setFlagPopoverId(popoverKey);
                                     }
-                                  }}
-                                  title={`${flagEntries.length - 1} more flag${flagEntries.length - 1 > 1 ? 's' : ''} (${flagEntries.slice(1).map(([, f]) => f.label).join(', ')}) — click to view all`}
-                                >
-                                  +{flagEntries.length - 1}
-                                </button>
-                              )}
-                              <div className="flag-badge-wrap">
-                                <button type="button" className="flag-add-btn" onClick={(e) => {
+                                  }} title={`${flag.label} — double-click to change`}>
+                                    <FlagBadge flag={flag} />
+                                  </button>
+                                  {isOpen && (
+                                    <>
+                                      <div className="popover-backdrop" onClick={() => setFlagPopoverId(null)} />
+                                      <div className={`flag-popover flag-popover--${direction}`}>
+                                        <div className="flag-popover-title">{flag.label}</div>
+                                        {['auto', 'on', 'off'].map(mode => (
+                                          <button key={mode} className={`flag-popover-option ${currentMode === mode ? 'selected' : ''}`} onClick={() => handleFlagOverrideChange(pos, flagKey, mode)}>
+                                            {mode === 'auto' ? 'Auto (default)' : mode === 'on' ? 'Force On' : 'Turn Off'}
+                                          </button>
+                                        ))}
+                                      </div>
+                                    </>
+                                  )}
+                                </div>
+                              );
+                            })}
+                            {flagEntries.length > 1 && (
+                              <button
+                                type="button"
+                                className="flags-more-btn"
+                                onClick={(e) => {
                                   const manageKey = `${pos._id}:manage`;
                                   if (flagPopoverId === manageKey) setFlagPopoverId(null);
                                   else {
@@ -2652,64 +2180,68 @@ function Positions({ isEngagedMode = false }) {
                                     setFlagPopoverDirection(prev => ({ ...prev, [manageKey]: dir }));
                                     setFlagPopoverId(manageKey);
                                   }
-                                }} title="Manage all flags">+</button>
-                                {flagPopoverId === `${pos._id}:manage` && (
-                                  <>
-                                    <div className="popover-backdrop" onClick={() => setFlagPopoverId(null)} />
-                                    <div className={`flag-popover flag-popover--manage flag-popover--${flagPopoverDirection[`${pos._id}:manage`] || 'down'}`}>
-                                      <div className="flag-popover-title">Manage Flags</div>
-                                      {FLAG_OPTIONS.map(({ value: flagKey, label }) => {
-                                        const currentMode = pos.flagOverrides?.[flagKey] || 'auto';
-                                        return (
-                                          <div className="flag-manage-row" key={flagKey}>
-                                            <span className="flag-manage-label">{label}</span>
-                                            <div className="flag-manage-btns">
-                                              {['auto', 'on', 'off'].map(mode => (
-                                                <button key={mode} className={`flag-mode-btn ${currentMode === mode ? 'active' : ''}`} onClick={() => handleFlagOverrideChange(pos, flagKey, mode)}>
-                                                  {mode === 'auto' ? 'Auto' : mode === 'on' ? 'On' : 'Off'}
-                                                </button>
-                                              ))}
-                                            </div>
+                                }}
+                                title={`${flagEntries.length - 1} more flag${flagEntries.length - 1 > 1 ? 's' : ''} (${flagEntries.slice(1).map(([, f]) => f.label).join(', ')}) — double-click to see all`}
+                              >
+                                +{flagEntries.length - 1}
+                              </button>
+                            )}
+                            <div className="flag-badge-wrap">
+                              <button type="button" className="flag-add-btn" onClick={(e) => {
+                                const manageKey = `${pos._id}:manage`;
+                                if (flagPopoverId === manageKey) setFlagPopoverId(null);
+                                else {
+                                  const dir = computeFlagPopoverDirection(e.currentTarget);
+                                  setFlagPopoverDirection(prev => ({ ...prev, [manageKey]: dir }));
+                                  setFlagPopoverId(manageKey);
+                                }
+                              }} title="Double-click to change flags">+</button>
+                              {flagPopoverId === `${pos._id}:manage` && (
+                                <>
+                                  <div className="popover-backdrop" onClick={() => setFlagPopoverId(null)} />
+                                  <div className={`flag-popover flag-popover--manage flag-popover--${flagPopoverDirection[`${pos._id}:manage`] || 'down'}`}>
+                                    <div className="flag-popover-title">Manage Flags</div>
+                                    {FLAG_OPTIONS.map(({ value: flagKey, label }) => {
+                                      const currentMode = pos.flagOverrides?.[flagKey] || 'auto';
+                                      return (
+                                        <div className="flag-manage-row" key={flagKey}>
+                                          <span className="flag-manage-label">{label}</span>
+                                          <div className="flag-manage-btns">
+                                            {['auto', 'on', 'off'].map(mode => (
+                                              <button key={mode} className={`flag-mode-btn ${currentMode === mode ? 'active' : ''}`} onClick={() => handleFlagOverrideChange(pos, flagKey, mode)}>
+                                                {mode === 'auto' ? 'Auto' : mode === 'on' ? 'On' : 'Off'}
+                                              </button>
+                                            ))}
                                           </div>
-                                        );
-                                      })}
-                                    </div>
-                                  </>
-                                )}
-                              </div>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                </>
+                              )}
                             </div>
-                          </td>
-                        )}
+                          </div>
+                        </td>
 
-                        {colVisibility.cvCount !== false && (
-                          <td
-                            className="count-cell count-cell--clickable"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleOpenDetails(pos, 'cvTracking');
-                            }}
-                            title={`Internal Shortlist: ${pos.cvCount ?? '—'}${setSummaryTooltip} — click to open CV Tracking`}
-                          >
-                            {pos.cvCount ?? '—'}
-                          </td>
-                        )}
+                        <td
+                          className="count-cell count-cell--clickable"
+                          data-tab="cvTracking"
+                          title={`Internal Shortlist: ${pos.cvCount ?? '—'}${setSummaryTooltip} — click to open the CVs`}
+                        >
+                          {pos.cvCount ?? '—'}
+                        </td>
 
-                        {colVisibility.extShortlistCount !== false && (
-                          <td
-                            className="count-cell count-cell--clickable"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleOpenDetails(pos, 'cvTracking');
-                            }}
-                            title={`External Shortlist: ${pos.extShortlistCount ?? '—'} — click to open CV Tracking`}
-                          >
-                            {pos.extShortlistCount === 'Client Review' ? (
-                              <span className="ext-shortlist-badge ext-shortlist-badge--review">Review</span>
-                            ) : (pos.extShortlistCount ?? '—')}
-                          </td>
-                        )}
+                        <td
+                          className="count-cell count-cell--clickable"
+                          data-tab="cvTracking"
+                          title={`External Shortlist: ${pos.extShortlistCount ?? '—'} — click to open the CVs`}
+                        >
+                          {pos.extShortlistCount === 'Client Review' ? (
+                            <span className="ext-shortlist-badge ext-shortlist-badge--review">Review</span>
+                          ) : (pos.extShortlistCount ?? '—')}
+                        </td>
 
-                        {colVisibility.serviceContributionScore !== false && (
+                        {SHOW_SC_SCORE && (
                           <td className="td-sc-score">
                             <div className="sc-satisfaction">
                               <input
@@ -2746,12 +2278,12 @@ function Positions({ isEngagedMode = false }) {
             </table>
           </div>
           <div className="positions-table-legend">
-            <span>INT = Internal shortlist · EXT = External shortlist</span>
-            <span>SC % is entered and maintained manually by the team.</span>
+            <span>Click a row to open it · Double-click a cell to edit it</span>
+            {SHOW_SC_SCORE && <span>SC % is entered and maintained manually by the team.</span>}
           </div>
         </div>
       ) : (
-        <div className="positions-grouped">
+        <motion.div layoutScroll className="positions-grouped" onPointerMove={moveSpotlight}>
           {filteredPositions.length === 0 ? (
             <div className="no-rows">No positions found</div>
           ) : (
@@ -2760,6 +2292,7 @@ function Positions({ isEngagedMode = false }) {
                 pLevel="Fence"
                 labelOverride="Fence"
                 positions={fencePositions}
+                firstNumber={1}
                 onView={(p) => handleOpenDetails(p, 'details')}
                 onDelete={handleDeleteClick}
                 isSelectMode={isSelectMode}
@@ -2772,6 +2305,7 @@ function Positions({ isEngagedMode = false }) {
                   key={pl}
                   pLevel={pl}
                   positions={nonFenceByLevel(pl)}
+                  firstNumber={firstNumberOf(pl)}
                   onView={(p) => handleOpenDetails(p, 'details')}
                   onDelete={handleDeleteClick}
                   isSelectMode={isSelectMode}
@@ -2782,7 +2316,7 @@ function Positions({ isEngagedMode = false }) {
               ))}
             </>
           )}
-        </div>
+        </motion.div>
       )}
 
       {showBulkConfirmModal && (
@@ -2859,21 +2393,14 @@ function Positions({ isEngagedMode = false }) {
       )}
 
       {showDeleteModal && deleteTarget && (
-        <div className="modal-overlay" onClick={cancelDelete}>
-          <div className="modal" onClick={e => e.stopPropagation()}>
-            <h3>Confirm Delete</h3>
-            <p>Are you sure you want to delete position <strong>{deleteTarget.jobOrderId}</strong>?</p>
-            <div className="modal-actions">
-              <button className="btn-secondary" onClick={cancelDelete} disabled={deleting}>Cancel</button>
-              <button className="btn-danger" onClick={confirmDelete} disabled={deleting}>{deleting ? 'Deleting...' : 'Delete'}</button>
-            </div>
-          </div>
-        </div>
+        <DeleteDialog title="Delete position" busy={deleting} onConfirm={confirmDelete} onCancel={cancelDelete}>
+          <strong>{deleteTarget.jobOrderId}: {deleteTarget.position}</strong> will be deleted for good. This cannot be undone.
+        </DeleteDialog>
       )}
 
       {selectedPosition && (
         <PositionDetailModal
-          position={positions.find(p => p._id === selectedPosition._id) || selectedPosition}
+          position={allPositions.find(p => p._id === selectedPosition._id) || selectedPosition}
           initialTab={detailModalTab}
           onClose={handleCloseDetails}
           onUpdate={refreshList}

@@ -1,15 +1,17 @@
-import React, { useState, useMemo, useRef } from 'react';
+import { useState, useMemo, useRef, useImperativeHandle } from 'react';
 import JSZip from 'jszip';
 import {
-  Download,
-  Loader2,
   CheckCircle2,
   AlertTriangle,
   X,
   FileArchive
 } from 'lucide-react';
 import { getSubmissionFileBlob } from '../api/cvs';
-import CandidateCard from './CandidateCard';
+import CandidateRow from './CandidateRow';
+import CvPreview from './CvPreview';
+import { opensInTab, openCv } from '../utils/openCv';
+import { personName } from '../utils/interviews';
+import { searchList } from '../utils/search';
 import CandidateInterviewHistoryModal from './CandidateInterviewHistoryModal';
 
 /**
@@ -41,177 +43,63 @@ function formatZipFileName(candidate, existingNamesSet) {
   return finalName;
 }
 
+const GROUPS = [
+  ['client', 'Waiting for client'],
+  ['arrange', 'Waiting for interview slot'],
+  ['noAnswer', 'Candidate not answering'],
+  ['interview', 'Interview booked'],
+  ['feedback', 'Waiting for feedback'],
+  ['offer', 'Offered'],
+  ['out', 'Out']
+];
+// Newest set first, and inside a set always the same order: a new status never moves anybody
+const setOf = (s) => Number(/\d+/.exec(s.submissionSet?.setNumber || s.setNumber || '')?.[0] ?? Infinity);
+const inSetOrder = (a, b) => {
+  const [setA, setB] = [setOf(a), setOf(b)];
+  if (setA !== setB) return setB > setA ? 1 : -1;
+  return new Date(b.uploadedAt) - new Date(a.uploadedAt) || String(a._id).localeCompare(String(b._id));
+};
+
 /**
- * CandidatePipeline
- * Implements HTML Demo 3 — Compact Searchable List (#v3):
- * - Single compact list of all internally shortlisted CVs (no repeated cards across columns)
- * - Download All CVs as ZIP for the selected attempt
- * - Search by candidate name or file name
- * - Filter by quality rating (All quality ratings / Not rated / Good / Optional)
- * - Filter by client decision (All client decisions / Shortlisted / Rejected / Pending)
+ * Everyone whose CV was sent, one line each, with one status.
+ * The buttons above the list count the people in each step and filter the list.
  */
 export default function CandidatePipeline({
   position,
   selectedAttempt,
-  tas = [],
-  positionSets = [],
+  people = [],
+  sets = [],
+  set = null,
   submissions = [],
   isReadOnly = false,
+  downloadRef,
   onUpdateStatus,
   onDelete,
-  onDownload,
-  onRequestClientDecisionConfirmation,
-  onRequestWithdrawal
+  onMoved
 }) {
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState('all');
-  const [qualityFilter, setQualityFilter] = useState('ALL');
-  const [setFilter, setSetFilter] = useState('ALL');
+  const [group, setGroup] = useState('all');
+  const [shownCvId, setShownCvId] = useState(null);
   const [historyCandidateId, setHistoryCandidateId] = useState(null);
 
   // Download All ZIP progress and status state
   const [downloadProgress, setDownloadProgress] = useState(null);
   const isCancelledRef = useRef(false);
 
-  const safeSubmissions = Array.isArray(submissions) ? submissions : [];
-  const safePositionSets = Array.isArray(positionSets) ? positionSets : [];
-
-  // Include all non-rejected CVs (both direct CV Tracking uploads and Submission Set uploads)
-  const shortlistedSubmissions = useMemo(
-    () => safeSubmissions.filter(s => s && s.internalShortlistStatus !== 'Rejected'),
-    [safeSubmissions]
+  const shortlistedSubmissions = useMemo(() => submissions.filter(s => s.internalShortlistStatus !== 'Rejected'), [submissions]);
+  const inSet = useMemo(
+    () => shortlistedSubmissions.filter(s => !set || String(s.submissionSet?._id || s.submissionSet || '') === set._id || (!s.submissionSet && s.setNumber === set.setNumber)),
+    [shortlistedSubmissions, set]
   );
+  const counts = inSet.reduce((all, s) => ({ ...all, [s.step.group]: (all[s.step.group] || 0) + 1 }), {});
+  const shownGroup = counts[group] ? group : 'all'; // the last person may have just moved on
+  const rows = searchList(
+    inSet.filter(s => shownGroup === 'all' || s.step.group === shownGroup),
+    searchQuery,
+    s => `${s.unverifiedLabel || ''} ${s.originalFileName || ''} ${s.sourcedBy?.name || ''}`
+  ).items.sort(inSetOrder);
 
-  // Derive set filter options (e.g., Set 04, Set 03, Set 02, Set 01)
-  const setOptions = useMemo(() => {
-    const options = [];
-    const seenLabels = new Set();
-    const seenIds = new Set();
-
-    safePositionSets.forEach(set => {
-      if (!set) return;
-      const idStr = String(set._id || set.submissionSetId || set.setNumber || '');
-      const label = set.setNumber || set.submissionSetId || idStr;
-      if (!label || seenLabels.has(label)) return;
-      seenLabels.add(label);
-      if (idStr) seenIds.add(idStr);
-      options.push({
-        value: set.setNumber || idStr,
-        id: idStr,
-        setNumber: set.setNumber,
-        label
-      });
-    });
-
-    shortlistedSubmissions.forEach(sub => {
-      if (sub?.setNumber && !seenLabels.has(sub.setNumber)) {
-        seenLabels.add(sub.setNumber);
-        options.push({
-          value: sub.setNumber,
-          id: String(sub.submissionSet?._id || sub.submissionSet || ''),
-          setNumber: sub.setNumber,
-          label: sub.setNumber
-        });
-      }
-    });
-
-    const hasUnassigned = shortlistedSubmissions.some(s => !s.submissionSet && !s.setNumber);
-    if (hasUnassigned && options.length > 0) {
-      options.push({
-        value: 'UNASSIGNED',
-        id: 'UNASSIGNED',
-        setNumber: null,
-        label: 'Unassigned'
-      });
-    }
-
-    return options;
-  }, [safePositionSets, shortlistedSubmissions]);
-
-  // Filter by search query, consolidated status, quality rating, and submission set
-  const filteredSubmissions = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-
-    return shortlistedSubmissions.filter(candidate => {
-      // 1. Search candidate name or original filename
-      if (q) {
-        const label = (candidate.unverifiedLabel || '').toLowerCase();
-        const fileName = (candidate.originalFileName || '').toLowerCase();
-        if (!label.includes(q) && !fileName.includes(q)) {
-          return false;
-        }
-      }
-
-      // 2. Two-Stage Status filter (Section 4)
-      if (statusFilter !== 'all' && statusFilter !== 'ALL') {
-        const clientStatus = candidate.clientShortlistStatus || 'Pending';
-        const effectiveOutcome =
-          clientStatus === 'Shortlisted'
-            ? candidate.interviewOutcome ||
-              (candidate.isWithdrawn ? 'Withdrawn' : candidate.isPlaced ? 'Selected' : 'In Progress')
-            : '';
-
-        if (statusFilter === 'pending' || statusFilter === 'PENDING') {
-          if (clientStatus !== 'Pending') return false;
-        } else if (statusFilter === 'shortlisted' || statusFilter === 'CLIENT_SHORTLISTED') {
-          if (clientStatus !== 'Shortlisted') return false;
-        } else if (statusFilter === 'interviewRejected') {
-          if (clientStatus !== 'Shortlisted' || !String(effectiveOutcome).startsWith('Rejected')) {
-            return false;
-          }
-        } else if (statusFilter === 'withdrawn' || statusFilter === 'WITHDRAWN') {
-          if (
-            !(clientStatus === 'Shortlisted' && effectiveOutcome === 'Withdrawn') &&
-            !candidate.isWithdrawn
-          ) {
-            return false;
-          }
-        } else if (statusFilter === 'cvRejected' || statusFilter === 'CLIENT_REJECTED') {
-          if (clientStatus !== 'Rejected') return false;
-        }
-      }
-
-      // 3. Quality Rating filter
-      if (qualityFilter !== 'ALL') {
-        const rating = candidate.qualityRating || 'Not Rated';
-        if (rating !== qualityFilter) {
-          return false;
-        }
-      }
-
-      // 4. Submission Set filter
-      if (setFilter !== 'ALL') {
-        if (setFilter === 'UNASSIGNED') {
-          if (candidate.submissionSet || candidate.setNumber) return false;
-        } else {
-          const matchedOption = setOptions.find(o => o.value === setFilter);
-          const candSetId = String(candidate.submissionSet?._id || candidate.submissionSet || '');
-          const matchesNumber = candidate.setNumber && candidate.setNumber === setFilter;
-          const matchesId =
-            (candSetId && candSetId === setFilter) ||
-            (matchedOption?.id && candSetId && candSetId === matchedOption.id);
-          if (!matchesNumber && !matchesId) {
-            return false;
-          }
-        }
-      }
-
-      return true;
-    });
-  }, [shortlistedSubmissions, searchQuery, statusFilter, qualityFilter, setFilter, setOptions]);
-
-  const hasActiveFilters =
-    searchQuery.trim() !== '' ||
-    (statusFilter !== 'all' && statusFilter !== 'ALL') ||
-    qualityFilter !== 'ALL' ||
-    setFilter !== 'ALL';
-
-  const handleResetFilters = () => {
-    setSearchQuery('');
-    setStatusFilter('all');
-    setQualityFilter('ALL');
-    setSetFilter('ALL');
-  };
+  const shownCv = submissions.find(s => s._id === shownCvId);
 
   /**
    * Handle Download All CVs as ZIP
@@ -346,128 +234,43 @@ export default function CandidatePipeline({
     }
   };
 
+  useImperativeHandle(downloadRef, () => ({ downloadAll: handleDownloadAllCvs }));
+
   return (
-    <section className="cv-demo3-section">
-      {/* Toolbar Header */}
-      <div className="cv-demo3-toolbar">
-        <h2 className="cv-demo3-title">All tracked CVs</h2>
-        <div className="cv-demo3-toolbar-actions">
-          {shortlistedSubmissions.length > 0 && (
-            <button
-              type="button"
-              className="cv-demo3-download-all-btn"
-              onClick={handleDownloadAllCvs}
-              disabled={downloadProgress && (downloadProgress.status === 'downloading' || downloadProgress.status === 'zipping')}
-              title={`Download all ${shortlistedSubmissions.length} CVs as a ZIP archive`}
-            >
-              <span>⇩ Download All CVs ({shortlistedSubmissions.length})</span>
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Search & Filter Controls Bar */}
-      <div className="cv-demo3-filters-row">
-        <input
-          type="search"
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="Search candidate or file name…"
-          aria-label="Search candidates"
-          className="cv-demo3-search-input"
-        />
-
-        <select
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
-          aria-label="Status filter"
-          className="cv-demo3-filter-select"
-        >
-          <option value="all">All statuses</option>
-          <option value="pending">Pending</option>
-          <option value="shortlisted">Client Shortlisted (All)</option>
-          <option value="interviewRejected">Rejected in Interview</option>
-          <option value="withdrawn">Withdrawn</option>
-          <option value="cvRejected">CV Rejected</option>
-        </select>
-
-        <select
-          value={qualityFilter}
-          onChange={(e) => setQualityFilter(e.target.value)}
-          aria-label="Quality filter"
-          className="cv-demo3-filter-select"
-        >
-          <option value="ALL">All quality ratings</option>
-          <option value="Good">Good</option>
-          <option value="Optional">Optional</option>
-          <option value="Not Rated">Not rated</option>
-        </select>
-
-        <select
-          value={setFilter}
-          onChange={(e) => setSetFilter(e.target.value)}
-          aria-label="Set filter"
-          className="cv-demo3-filter-select"
-        >
-          <option value="ALL">All sets</option>
-          {setOptions.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {opt.label}
-            </option>
+    <section className="cands" aria-label="Candidates">
+      <div className="cands-bar">
+        <div className="cands-groups" role="group" aria-label="Show">
+          <button type="button" aria-pressed={shownGroup === 'all'} onClick={() => setGroup('all')}>Everyone <b>{inSet.length}</b></button>
+          {GROUPS.filter(([key]) => counts[key]).map(([key, label]) => (
+            <button key={key} type="button" className={`is-${key}`} aria-pressed={shownGroup === key} onClick={() => setGroup(shownGroup === key ? 'all' : key)}>{label} <b>{counts[key]}</b></button>
           ))}
-        </select>
-      </div>
-
-      {/* Compact Candidate List (4 Columns: Candidate / CV, Quality, Client CV decision, Interview / final outcome) */}
-      <div className="cv-demo3-list-box">
-        <div className="cv-demo3-list-head">
-          <b>Candidate / CV</b>
-          <b>Quality</b>
-          <b>Client CV decision</b>
-          <b>Interview / final outcome</b>
         </div>
-
-        {shortlistedSubmissions.length === 0 ? (
-          <div className="cv-demo3-empty">
-            No internally shortlisted CVs in this attempt yet.
-          </div>
-        ) : filteredSubmissions.length === 0 ? (
-          <div className="cv-demo3-empty">
-            <div>
-              No candidates match your current search or filters.
-              <div style={{ marginTop: '6px' }}>
-                <button
-                  type="button"
-                  className="cv-demo3-reset-btn"
-                  onClick={handleResetFilters}
-                >
-                  Clear search & filters
-                </button>
-              </div>
-            </div>
-          </div>
-        ) : (
-          <div className="cv-demo3-rows">
-            {filteredSubmissions.map((candidate) => (
-              <CandidateCard
-                key={candidate._id}
-                candidate={candidate}
-                position={position}
-                selectedAttempt={selectedAttempt}
-                tas={tas}
-                positionSets={safePositionSets}
-                isReadOnly={isReadOnly}
-                onUpdateStatus={onUpdateStatus}
-                onDelete={onDelete}
-                onDownload={onDownload}
-                onRequestClientDecisionConfirmation={onRequestClientDecisionConfirmation}
-                onRequestWithdrawal={onRequestWithdrawal}
-                onViewInterviewHistory={(c) => setHistoryCandidateId(c._id)}
-              />
-            ))}
-          </div>
+        {shortlistedSubmissions.length > 6 && (
+          <input type="search" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} placeholder="Search a name" aria-label="Search candidates" />
         )}
       </div>
+      {rows.length === 0 ? (
+        <p className="cands-empty">{inSet.length ? 'Nobody matches this search.' : 'No CVs here yet.'}</p>
+      ) : (
+        <ul className="cands-list">
+          {rows.map((cv, i) => (
+            <CandidateRow
+              key={cv._id}
+              cv={cv}
+              number={i + 1}
+              showSet={!set}
+              set={sets.find(s => s._id === String(cv.submissionSet?._id || cv.submissionSet || '') || (!cv.submissionSet && s.setNumber === cv.setNumber))}
+              people={people}
+              isReadOnly={isReadOnly}
+              onUpdateStatus={onUpdateStatus}
+              onOpenCv={id => (opensInTab() ? openCv(id) : setShownCvId(id))}
+              onDelete={onDelete}
+              onHistory={setHistoryCandidateId}
+              onMoved={step => onMoved(cv._id, step)}
+            />
+          ))}
+        </ul>
+      )}
 
       {/* Download All Progress / Status Dialog */}
       {downloadProgress && (
@@ -480,7 +283,7 @@ export default function CandidatePipeline({
             <div className="cv-submodal-header">
               <div className="flex-items-center gap-2">
                 <FileArchive size={18} className="text-forest-600" />
-                <h3>Download All CVs (Attempt #{selectedAttempt?.attemptNumber || 1})</h3>
+                <h3>Download all CVs</h3>
               </div>
               {(downloadProgress.status === 'complete' || downloadProgress.status === 'error') && (
                 <button
@@ -604,6 +407,17 @@ export default function CandidatePipeline({
             </div>
           </div>
         </div>
+      )}
+
+      {shownCv && (
+        <CvPreview
+          cvId={shownCvId}
+          people={rows.map(cv => ({ id: cv._id, name: personName(cv.unverifiedLabel || cv.originalFileName) || 'Name not entered' }))}
+          onShow={setShownCvId}
+          onClose={() => setShownCvId(null)}
+          good={shownCv.qualityRating === 'Good'}
+          onGood={isReadOnly ? undefined : good => onUpdateStatus(shownCvId, { qualityRating: good ? 'Good' : 'Not Rated' })}
+        />
       )}
 
       {historyCandidateId && (

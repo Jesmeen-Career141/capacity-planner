@@ -6,6 +6,7 @@ const { handleMulterUpload } = require('../middleware/cvUploadMiddleware');
 // Submission Sets endpoints
 router.get('/', submissionSetController.getSubmissionSets);
 router.post('/', submissionSetController.createSubmissionSet);
+router.post('/check', submissionSetController.checkSubmissionSet);
 router.post('/create-with-upload', handleMulterUpload, submissionSetController.createSetWithUpload);
 router.get('/positions/:positionId', submissionSetController.getPositionSets);
 router.get('/:id', submissionSetController.getSubmissionSetById);

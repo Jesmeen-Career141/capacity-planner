@@ -1,11 +1,8 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   getInterviews,
   createInterview,
-  rescheduleInterview,
-  updateFeedbackAndDecision,
-  updateInterviewStatus,
   getInterviewCalendar,
   getEligibleCandidates
 } from '../api/interviews';
@@ -13,6 +10,10 @@ import { getClients } from '../api/clients';
 import { getPositions } from '../api/positions';
 import { getActiveTAs } from '../api/tas';
 import CandidateInterviewHistoryModal from '../components/CandidateInterviewHistoryModal';
+import CandidateName from '../components/CandidateName';
+import CandidateStep from '../components/CandidateStep';
+import InterviewTodo from '../components/InterviewTodo';
+import { personName, roundResult } from '../utils/interviews';
 import {
   Calendar,
   Clock,
@@ -21,7 +22,6 @@ import {
   Plus,
   CheckCircle2,
   History,
-  FileText,
   ChevronLeft,
   ChevronRight,
   CalendarDays,
@@ -29,11 +29,23 @@ import {
   BarChart3,
   X
 } from 'lucide-react';
+import FieldProblem from '../components/FieldProblem';
+import Skeleton from '../components/Skeleton';
+import TabPill from '../components/TabPill';
+import useFieldCheck from '../utils/useFieldCheck';
+import { positionText, searchList } from '../utils/search';
+import DateInput from '../components/DateInput';
 import './InterviewTracker.css';
 
 const ROUNDS = ['First Round', 'Second Round', 'Third Round', 'Final Round'];
-const STATUSES = ['Scheduled', 'Completed', 'Cancelled', 'No Show', 'Rescheduled', 'Withdrew'];
-const DECISIONS = ['Reschedule', 'Pending', 'Shortlisted', 'Rejected', 'Dropped'];
+const RESULTS = [
+  ['coming', 'Interview booked'],
+  ['feedback', 'Waiting for feedback'],
+  ['newDate', 'Needs a new date'],
+  ['passed', 'Went to the next round'],
+  ['rejected', 'Rejected'],
+  ['withdrew', 'Withdrew']
+];
 const MODES = ['Online', 'Onsite', 'Physical', 'Telephone'];
 
 const STATUS_BADGES = {
@@ -45,19 +57,12 @@ const STATUS_BADGES = {
   Withdrew: 'bg-rose-50 text-rose-700 border-rose-200'
 };
 
-const DECISION_BADGES = {
-  Pending: 'bg-amber-50 text-amber-700 border-amber-200',
-  Shortlisted: 'bg-green-50 text-green-700 border-green-200',
-  Rejected: 'bg-red-50 text-red-700 border-red-200',
-  Dropped: 'bg-rose-50 text-rose-700 border-rose-200',
-  Reschedule: 'bg-purple-50 text-purple-700 border-purple-200'
-};
-
 export default function InterviewTracker() {
   const [searchParams] = useSearchParams();
 
-  // Navigation tabs: 'dashboard' | 'master' | 'calendar'
-  const [activeTab, setActiveTab] = useState('dashboard');
+  // Navigation tabs: 'todo' | 'dashboard' | 'master' | 'calendar'
+  const [activeTab, setActiveTab] = useState('todo');
+  const [todoVersion, setTodoVersion] = useState(0); // raised after booking here, so the list is read again
 
   // Unified Dashboard Search state
   const [dashboardSearchTerm, setDashboardSearchTerm] = useState('');
@@ -73,8 +78,7 @@ export default function InterviewTracker() {
   const [selectedPosition, setSelectedPosition] = useState('');
   const [selectedTA, setSelectedTA] = useState('');
   const [selectedRound, setSelectedRound] = useState('');
-  const [selectedStatus, setSelectedStatus] = useState('');
-  const [selectedDecision, setSelectedDecision] = useState('');
+  const [selectedResult, setSelectedResult] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
 
   // Pagination & Sorting state
@@ -100,11 +104,7 @@ export default function InterviewTracker() {
 
   // Modals state
   const [showScheduleModal, setShowScheduleModal] = useState(false);
-  const [showRescheduleModal, setShowRescheduleModal] = useState(false);
-  const [showFeedbackModal, setShowFeedbackModal] = useState(false);
-  const [showStatusModal, setShowStatusModal] = useState(false);
   const [historyCandidateId, setHistoryCandidateId] = useState(null);
-  const [selectedInterview, setSelectedInterview] = useState(null);
 
   // Eligible candidates for scheduling
   const [eligibleCandidates, setEligibleCandidates] = useState([]);
@@ -126,30 +126,6 @@ export default function InterviewTracker() {
     interviewerDesignation: '',
     schedulingNotes: '',
     interviewCoordinatorId: ''
-  });
-
-  const [rescheduleForm, setRescheduleForm] = useState({
-    newDate: '',
-    newTime: '',
-    reason: '',
-    meetingLinkOrLocation: '',
-    rescheduledBy: 'Coordinator'
-  });
-
-  const [feedbackForm, setFeedbackForm] = useState({
-    feedback: '',
-    interviewerComments: '',
-    candidatePerformanceNotes: '',
-    decision: 'Pending',
-    decisionDate: new Date().toISOString().split('T')[0],
-    nextAction: '',
-    nextInterviewRound: '',
-    nextInterviewDate: ''
-  });
-
-  const [statusForm, setStatusForm] = useState({
-    status: 'Scheduled',
-    note: ''
   });
 
   // Load dropdown lists on mount
@@ -189,6 +165,7 @@ export default function InterviewTracker() {
     if (target) {
       setDashboardSearchTerm(target);
       setSearchTerm(target);
+      setActiveTab('master');
       executeDashboardSearch(target);
     }
   }, [searchParams, executeDashboardSearch]);
@@ -197,16 +174,8 @@ export default function InterviewTracker() {
   const dashboardSuggestions = useMemo(() => {
     const term = dashboardSearchTerm.trim().toLowerCase();
     if (!term || term.length < 1) return { matchedClients: [], matchedPositions: [] };
-    const matchedClients = (clients || [])
-      .filter(c => (c.clientName || '').toLowerCase().includes(term))
-      .slice(0, 5);
-    const matchedPositions = (positions || [])
-      .filter(p =>
-        (p.position || '').toLowerCase().includes(term) ||
-        (p.jobOrderId || '').toLowerCase().includes(term) ||
-        (p.clientName || '').toLowerCase().includes(term)
-      )
-      .slice(0, 5);
+    const matchedClients = searchList(clients || [], term, c => c.clientName).items.slice(0, 5);
+    const matchedPositions = searchList(positions || [], term, positionText).items.slice(0, 5);
     return { matchedClients, matchedPositions };
   }, [dashboardSearchTerm, clients, positions]);
 
@@ -329,41 +298,6 @@ export default function InterviewTracker() {
     };
   }, [dashboardInterviews]);
 
-  // Overall Card Badge resolver (from candidate's latest round)
-  const getCompletedBadge = (inv) => {
-    if (!inv) return { text: 'Completed', class: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
-    if (inv.decision === 'Shortlisted') {
-      return { text: 'Shortlisted for Next Round', class: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
-    }
-    if (inv.decision === 'Rejected') {
-      return { text: 'Rejected', class: 'bg-red-50 text-red-700 border-red-200' };
-    }
-    if (inv.status === 'Withdrew') {
-      return { text: 'Withdrawn', class: 'bg-slate-100 text-slate-700 border-slate-300' };
-    }
-    if (inv.decision === 'Dropped') {
-      return { text: 'Dropped', class: 'bg-rose-50 text-rose-700 border-rose-200' };
-    }
-    if (inv.status === 'Cancelled') {
-      return { text: 'Cancelled', class: 'bg-gray-100 text-gray-700 border-gray-300' };
-    }
-    if (inv.status === 'No Show') {
-      return { text: 'No Show', class: 'bg-red-50 text-red-700 border-red-200' };
-    }
-    if (inv.decision === 'Pending' || inv.status === 'Completed') {
-      return { text: 'Pending Decision', class: 'bg-amber-50 text-amber-700 border-amber-200' };
-    }
-    return { text: inv.decision || 'Completed', class: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
-  };
-
-  // Upcoming Section Badge resolver
-  const getUpcomingBadge = (inv) => {
-    if (inv?.status === 'Rescheduled') {
-      return { text: 'Rescheduled', class: 'bg-amber-50 text-amber-700 border-amber-200' };
-    }
-    return { text: 'Scheduled', class: 'bg-blue-50 text-blue-700 border-blue-200' };
-  };
-
   // Per-Round Timeline Step Badge & Dot Color
   const getRoundStepMeta = (inv) => {
     if (inv.status === 'Scheduled') {
@@ -402,8 +336,7 @@ export default function InterviewTracker() {
     if (selectedPosition) p.position = selectedPosition;
     if (selectedTA) p.ta = selectedTA;
     if (selectedRound) p.round = selectedRound;
-    if (selectedStatus) p.status = selectedStatus;
-    if (selectedDecision) p.decision = selectedDecision;
+    if (selectedResult) p.result = selectedResult;
     if (searchTerm.trim()) p.search = searchTerm.trim();
     return p;
   }, [
@@ -413,8 +346,7 @@ export default function InterviewTracker() {
     selectedPosition,
     selectedTA,
     selectedRound,
-    selectedStatus,
-    selectedDecision,
+    selectedResult,
     searchTerm
   ]);
 
@@ -462,11 +394,12 @@ export default function InterviewTracker() {
     setSelectedPosition('');
     setSelectedTA('');
     setSelectedRound('');
-    setSelectedStatus('');
-    setSelectedDecision('');
+    setSelectedResult('');
     setSearchTerm('');
     setPage(1);
   };
+
+  const scheduleCheck = useFieldCheck();
 
   // Open Schedule Modal & load eligible candidates
   const handleOpenScheduleModal = (posId = '') => {
@@ -491,6 +424,7 @@ export default function InterviewTracker() {
           schedulingNotes: '',
           interviewCoordinatorId: ''
         });
+        scheduleCheck.clear();
         setShowScheduleModal(true);
       })
       .catch(err => console.error('Error fetching eligible candidates:', err))
@@ -521,13 +455,12 @@ export default function InterviewTracker() {
   // Submit new interview
   const handleCreateInterviewSubmit = async (e) => {
     e.preventDefault();
-    if (!scheduleForm.candidateSubmissionId) return alert('Select an eligible candidate');
-    if (!scheduleForm.interviewDate) return alert('Select an interview date');
-    if (!scheduleForm.interviewTime.trim()) return alert('Enter an interview time');
+    if (!scheduleCheck.checkAll(e.currentTarget)) return;
 
     try {
       await createInterview(scheduleForm);
       setShowScheduleModal(false);
+      setTodoVersion(v => v + 1);
       if (activeTab === 'dashboard' && dashboardSearchTerm.trim()) executeDashboardSearch(dashboardSearchTerm);
       if (activeTab === 'master') loadInterviews();
       if (activeTab === 'calendar') loadCalendar();
@@ -536,104 +469,28 @@ export default function InterviewTracker() {
     }
   };
 
-  // Open Reschedule Modal
-  const handleOpenReschedule = (interview) => {
-    setSelectedInterview(interview);
-    setRescheduleForm({
-      newDate: interview.interviewDateStr,
-      newTime: interview.interviewTime,
-      reason: '',
-      meetingLinkOrLocation: interview.meetingLinkOrLocation || '',
-      rescheduledBy: 'Coordinator'
-    });
-    setShowRescheduleModal(true);
+  // After a change of status: the open tab shows it at once
+  const handleMoved = () => {
+    if (activeTab === 'dashboard' && dashboardSearchTerm.trim()) executeDashboardSearch(dashboardSearchTerm);
+    if (activeTab === 'master') loadInterviews();
   };
-
-  // Submit Reschedule
-  const handleRescheduleSubmit = async (e) => {
-    e.preventDefault();
-    if (!rescheduleForm.newDate) return alert('Select a new interview date');
-    if (!rescheduleForm.newTime.trim()) return alert('Enter a new interview time');
-    if (!rescheduleForm.reason.trim()) return alert('Please enter the reason for rescheduling');
-
-    try {
-      await rescheduleInterview(selectedInterview._id, rescheduleForm);
-      setShowRescheduleModal(false);
-      setSelectedInterview(null);
-      if (activeTab === 'dashboard' && dashboardSearchTerm.trim()) executeDashboardSearch(dashboardSearchTerm);
-      if (activeTab === 'master') loadInterviews();
-      if (activeTab === 'calendar') loadCalendar();
-    } catch (err) {
-      alert(err.response?.data?.error || 'Failed to reschedule interview');
-    }
-  };
-
-  // Open Feedback Modal
-  const handleOpenFeedback = (interview) => {
-    setSelectedInterview(interview);
-    setFeedbackForm({
-      feedback: interview.feedback || '',
-      interviewerComments: interview.interviewerComments || '',
-      candidatePerformanceNotes: interview.candidatePerformanceNotes || '',
-      decision: interview.decision || 'Pending',
-      decisionDate: interview.decisionDate ? new Date(interview.decisionDate).toISOString().split('T')[0] : new Date().toISOString().split('T')[0],
-      nextAction: interview.nextAction || '',
-      nextInterviewRound: interview.nextInterviewRound || '',
-      nextInterviewDate: interview.nextInterviewDateStr || ''
-    });
-    setShowFeedbackModal(true);
-  };
-
-  // Submit Feedback & Decision
-  const handleFeedbackSubmit = async (e) => {
-    e.preventDefault();
-    try {
-      await updateFeedbackAndDecision(selectedInterview._id, feedbackForm);
-      setShowFeedbackModal(false);
-      setSelectedInterview(null);
-      if (activeTab === 'dashboard' && dashboardSearchTerm.trim()) executeDashboardSearch(dashboardSearchTerm);
-      if (activeTab === 'master') loadInterviews();
-      if (activeTab === 'calendar') loadCalendar();
-    } catch (err) {
-      alert(err.response?.data?.error || 'Failed to update feedback');
-    }
-  };
-
-  // Open Status Modal
-  const handleOpenStatus = (interview) => {
-    setSelectedInterview(interview);
-    setStatusForm({
-      status: interview.status || 'Scheduled',
-      note: ''
-    });
-    setShowStatusModal(true);
-  };
-
-  // Submit Status Update
-  const handleStatusSubmit = async (e) => {
-    e.preventDefault();
-    try {
-      await updateInterviewStatus(selectedInterview._id, statusForm);
-      setShowStatusModal(false);
-      setSelectedInterview(null);
-      if (activeTab === 'dashboard' && dashboardSearchTerm.trim()) executeDashboardSearch(dashboardSearchTerm);
-      if (activeTab === 'master') loadInterviews();
-      if (activeTab === 'calendar') loadCalendar();
-    } catch (err) {
-      alert(err.response?.data?.error || 'Failed to update status');
-    }
-  };
+  const stepOf = (inv) => inv.step && (
+    <CandidateStep
+      step={inv.step}
+      name={personName(inv.candidateName) || 'Candidate'}
+      cvId={inv.candidateSubmission?._id || inv.candidateSubmission || null}
+      interviewId={inv._id}
+      detail={false}
+      onMoved={handleMoved}
+    />
+  );
 
   return (
     <div className="interview-tracker-container">
       {/* Top Header */}
       <div className="it-header">
         <div className="it-header-left">
-          <div className="it-badge">Phase 5 — Interview Tracking</div>
-          <h1 className="it-title">Candidate Interview Tracker</h1>
-          <p className="it-subtitle">
-            Consolidated lifecycle tracking from client shortlisting through all interview rounds to final decision.
-          </p>
+          <h1 className="it-title">Interviews</h1>
         </div>
         <div className="it-header-actions">
           <button
@@ -651,11 +508,12 @@ export default function InterviewTracker() {
       <div className="it-tabs-header">
         <button
           type="button"
-          className={`it-tab-btn ${activeTab === 'dashboard' ? 'it-tab-btn--active' : ''}`}
-          onClick={() => setActiveTab('dashboard')}
+          className={`it-tab-btn ${activeTab === 'todo' ? 'it-tab-btn--active' : ''}`}
+          onClick={() => setActiveTab('todo')}
         >
-          <BarChart3 size={15} />
-          <span>Dashboard & Pipeline</span>
+          <CheckCircle2 size={15} />
+          <span>To do</span>
+          {activeTab === 'todo' && <TabPill group="interviews" line />}
         </button>
         <button
           type="button"
@@ -663,7 +521,8 @@ export default function InterviewTracker() {
           onClick={() => setActiveTab('master')}
         >
           <ListFilter size={15} />
-          <span>Interview Schedule & Master List</span>
+          <span>All interviews</span>
+          {activeTab === 'master' && <TabPill group="interviews" line />}
         </button>
         <button
           type="button"
@@ -671,9 +530,21 @@ export default function InterviewTracker() {
           onClick={() => setActiveTab('calendar')}
         >
           <CalendarDays size={15} />
-          <span>Interview Calendar</span>
+          <span>Calendar</span>
+          {activeTab === 'calendar' && <TabPill group="interviews" line />}
+        </button>
+        <button
+          type="button"
+          className={`it-tab-btn ${activeTab === 'dashboard' ? 'it-tab-btn--active' : ''}`}
+          onClick={() => setActiveTab('dashboard')}
+        >
+          <BarChart3 size={15} />
+          <span>Find a position</span>
+          {activeTab === 'dashboard' && <TabPill group="interviews" line />}
         </button>
       </div>
+
+      {activeTab === 'todo' && <InterviewTodo version={todoVersion} />}
 
       {/* ========================================================= */}
       {/* TAB 1: DASHBOARD & PIPELINE (UNIFIED SEARCH & DUAL SECTIONS) */}
@@ -799,7 +670,7 @@ export default function InterviewTracker() {
                 <div className="it-section-header">
                   <div className="it-section-title">
                     <CheckCircle2 size={18} className="text-emerald-600" />
-                    <span>Section 1: Interview Completed</span>
+                    <span>Interview Completed</span>
                   </div>
                   <span className="it-section-count it-section-count--completed">
                     {totalCompletedCandidates}
@@ -829,21 +700,18 @@ export default function InterviewTracker() {
                         {/* One Timeline Card per Candidate */}
                         <div className="it-candidate-grid">
                           {posGroup.candidates.map(cand => {
-                            const latestBadge = getCompletedBadge(cand.latestRound);
                             return (
                               <div key={cand.candKey} className="it-candidate-card">
                                 {/* Candidate Header */}
                                 <div className="it-card-top">
                                   <div>
-                                    <h4 className="it-candidate-name">{cand.candidateName}</h4>
+                                    <h4 className="it-candidate-name"><CandidateName cvId={cand.candidateSubId}>{personName(cand.candidateName)}</CandidateName></h4>
                                     <div className="text-[11px] text-gray-500 mt-0.5">
                                       TA: <span className="font-medium text-gray-700">{cand.taName}</span>
                                     </div>
                                   </div>
                                   <div className="flex items-center gap-1.5">
-                                    <span className={`inline-block rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${latestBadge.class}`}>
-                                      {latestBadge.text}
-                                    </span>
+                                    {stepOf(cand.latestRound)}
                                     {cand.candidateSubId && (
                                       <button
                                         type="button"
@@ -877,15 +745,6 @@ export default function InterviewTracker() {
                                             <span className={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-semibold ${stepMeta.pillClass}`}>
                                               {stepMeta.label}
                                             </span>
-                                            <button
-                                              type="button"
-                                              onClick={() => handleOpenFeedback(r)}
-                                              className="it-btn-icon text-emerald-700 hover:bg-emerald-50"
-                                              style={{ width: '1.4rem', height: '1.4rem' }}
-                                              title={`Edit ${r.round} Feedback & Decision`}
-                                            >
-                                              <FileText size={11} />
-                                            </button>
                                           </div>
                                         </div>
                                         {noteText && (
@@ -912,7 +771,7 @@ export default function InterviewTracker() {
                 <div className="it-section-header">
                   <div className="it-section-title">
                     <Clock size={18} className="text-blue-600" />
-                    <span>Section 2: Upcoming Interviews</span>
+                    <span>Upcoming Interviews</span>
                   </div>
                   <span className="it-section-count it-section-count--upcoming">
                     {totalUpcomingCandidates}
@@ -942,21 +801,18 @@ export default function InterviewTracker() {
                         {/* One Timeline Card per Candidate */}
                         <div className="it-candidate-grid">
                           {posGroup.candidates.map(cand => {
-                            const latestBadge = getUpcomingBadge(cand.latestRound);
                             return (
                               <div key={cand.candKey} className="it-candidate-card">
                                 {/* Candidate Header */}
                                 <div className="it-card-top">
                                   <div>
-                                    <h4 className="it-candidate-name">{cand.candidateName}</h4>
+                                    <h4 className="it-candidate-name"><CandidateName cvId={cand.candidateSubId}>{personName(cand.candidateName)}</CandidateName></h4>
                                     <div className="text-[11px] text-gray-500 mt-0.5">
                                       TA: <span className="font-medium text-gray-700">{cand.taName}</span>
                                     </div>
                                   </div>
                                   <div className="flex items-center gap-1.5">
-                                    <span className={`inline-block rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${latestBadge.class}`}>
-                                      {latestBadge.text}
-                                    </span>
+                                    {stepOf(cand.latestRound)}
                                     {cand.candidateSubId && (
                                       <button
                                         type="button"
@@ -995,37 +851,6 @@ export default function InterviewTracker() {
                                             <span className={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-semibold ${stepMeta.pillClass}`}>
                                               {stepMeta.label}
                                             </span>
-                                            {isUpcomingRound && (
-                                              <>
-                                                <button
-                                                  type="button"
-                                                  onClick={() => handleOpenReschedule(r)}
-                                                  className="it-btn-icon text-amber-700 hover:bg-amber-50"
-                                                  style={{ width: '1.4rem', height: '1.4rem' }}
-                                                  title={`Reschedule ${r.round}`}
-                                                >
-                                                  <Clock size={11} />
-                                                </button>
-                                                <button
-                                                  type="button"
-                                                  onClick={() => handleOpenStatus(r)}
-                                                  className="it-btn-icon text-blue-700 hover:bg-blue-50"
-                                                  style={{ width: '1.4rem', height: '1.4rem' }}
-                                                  title={`Change ${r.round} Status`}
-                                                >
-                                                  <CheckCircle2 size={11} />
-                                                </button>
-                                              </>
-                                            )}
-                                            <button
-                                              type="button"
-                                              onClick={() => handleOpenFeedback(r)}
-                                              className="it-btn-icon text-emerald-700 hover:bg-emerald-50"
-                                              style={{ width: '1.4rem', height: '1.4rem' }}
-                                              title={`Record ${r.round} Feedback & Decision`}
-                                            >
-                                              <FileText size={11} />
-                                            </button>
                                           </div>
                                         </div>
                                         {r.meetingLinkOrLocation && isUpcomingRound && (
@@ -1066,8 +891,7 @@ export default function InterviewTracker() {
             <div className="it-filter-grid">
               <div className="it-filter-item">
                 <label>From Date</label>
-                <input
-                  type="date"
+                <DateInput
                   value={dateFrom}
                   onChange={e => { setDateFrom(e.target.value); setPage(1); }}
                 />
@@ -1075,8 +899,7 @@ export default function InterviewTracker() {
 
               <div className="it-filter-item">
                 <label>To Date</label>
-                <input
-                  type="date"
+                <DateInput
                   value={dateTo}
                   onChange={e => { setDateTo(e.target.value); setPage(1); }}
                 />
@@ -1139,25 +962,12 @@ export default function InterviewTracker() {
               <div className="it-filter-item">
                 <label>Status</label>
                 <select
-                  value={selectedStatus}
-                  onChange={e => { setSelectedStatus(e.target.value); setPage(1); }}
+                  value={selectedResult}
+                  onChange={e => { setSelectedResult(e.target.value); setPage(1); }}
                 >
-                  <option value="">All Statuses</option>
-                  {STATUSES.map(s => (
-                    <option key={s} value={s}>{s}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="it-filter-item">
-                <label>Decision</label>
-                <select
-                  value={selectedDecision}
-                  onChange={e => { setSelectedDecision(e.target.value); setPage(1); }}
-                >
-                  <option value="">All Decisions</option>
-                  {DECISIONS.map(d => (
-                    <option key={d} value={d}>{d}</option>
+                  <option value="">All</option>
+                  {RESULTS.map(([value, label]) => (
+                    <option key={value} value={value}>{label}</option>
                   ))}
                 </select>
               </div>
@@ -1168,7 +978,7 @@ export default function InterviewTracker() {
                   <Search size={14} className="it-search-icon" />
                   <input
                     type="text"
-                    placeholder="Candidate, client, contact, email, JO ID..."
+                    placeholder="Candidate, client, position or JO number"
                     value={searchTerm}
                     onChange={e => { setSearchTerm(e.target.value); setPage(1); }}
                   />
@@ -1192,7 +1002,7 @@ export default function InterviewTracker() {
           <div className="it-table-card">
             <div className="it-table-header">
               <div>
-                <h3 className="text-sm font-bold text-gray-900">Interview Schedule & Master List</h3>
+                <h3 className="text-sm font-bold text-gray-900">All interviews</h3>
                 <p className="text-xs text-gray-500">
                   Showing {interviews.length} of {totalInterviews} recorded interviews
                 </p>
@@ -1200,7 +1010,7 @@ export default function InterviewTracker() {
             </div>
 
             {loadingList ? (
-              <div className="it-loading">Loading interview records...</div>
+              <Skeleton rows={10} />
             ) : interviews.length === 0 ? (
               <div className="it-empty">No interviews match the current filters.</div>
             ) : (
@@ -1208,7 +1018,7 @@ export default function InterviewTracker() {
                 <table className="it-excel-table">
                   <thead>
                     <tr>
-                      {/* EXACT 12 COLUMNS IN REQUESTED ORDER */}
+                      {/* One status instead of a status and a decision */}
                       <th onClick={() => { setSortBy('clientName'); setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc'); }}>
                         CLIENT
                       </th>
@@ -1218,34 +1028,29 @@ export default function InterviewTracker() {
                       <th onClick={() => { setSortBy('candidateName'); setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc'); }}>
                         CANDIDATE NAME
                       </th>
-                      <th>CONTACT NUMBER</th>
-                      <th>EMAIL</th>
+                      <th>STATUS</th>
                       <th onClick={() => { setSortBy('interviewDate'); setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc'); }}>
                         INTERVIEW DATE
                       </th>
                       <th>INTERVIEW TIME</th>
                       <th>INTERVIEW MODE</th>
-                      <th>INTERVIEW STATUS</th>
                       <th>INTERVIEW ROUND</th>
-                      <th>DECISION</th>
                       <th>TA</th>
                       <th className="text-right">ACTIONS</th>
                     </tr>
                   </thead>
                   <tbody>
                     {interviews.map(inv => {
-                      const statusStyle = STATUS_BADGES[inv.status] || STATUS_BADGES.Scheduled;
-                      const decisionStyle = DECISION_BADGES[inv.decision] || DECISION_BADGES.Pending;
                       const candidateSubId = inv.candidateSubmission?._id || inv.candidateSubmission;
 
                       return (
                         <tr key={inv._id}>
-                          {/* 1. CLIENT */}
+                          {/* CLIENT */}
                           <td className="font-semibold text-gray-900">
                             {inv.clientName || inv.client?.clientName || '—'}
                           </td>
 
-                          {/* 2. POSITION */}
+                          {/* POSITION */}
                           <td>
                             <div className="font-medium text-gray-800">
                               {inv.positionName || inv.position?.position || inv.jobOrderId || '—'}
@@ -1257,58 +1062,41 @@ export default function InterviewTracker() {
                             )}
                           </td>
 
-                          {/* 3. CANDIDATE NAME */}
+                          {/* CANDIDATE NAME */}
                           <td className="font-semibold text-gray-900">
-                            {inv.candidateName || '—'}
+                            <CandidateName cvId={inv.candidateSubmission?._id}>{personName(inv.candidateName) || '—'}</CandidateName>
                           </td>
 
-                          {/* 4. CONTACT NUMBER */}
-                          <td className="font-mono text-xs text-gray-600">
-                            {inv.contactNumber || inv.candidateSubmission?.contactNumber || '—'}
+                          <td>
+                            {stepOf(inv) || <span className="text-xs text-gray-600">{roundResult(inv)}</span>}
+                            {(inv.feedback || inv.candidateFeedback) && (
+                              <div className="it-said" title={inv.feedback || inv.candidateFeedback}>{inv.feedback || inv.candidateFeedback}</div>
+                            )}
                           </td>
 
-                          {/* 5. EMAIL */}
-                          <td className="text-xs text-blue-600">
-                            {inv.email || inv.candidateSubmission?.email || '—'}
-                          </td>
-
-                          {/* 6. INTERVIEW DATE */}
+                          {/* INTERVIEW DATE */}
                           <td className="font-medium text-gray-800">
                             {inv.interviewDateStr || (inv.interviewDate ? new Date(inv.interviewDate).toLocaleDateString() : '—')}
                           </td>
 
-                          {/* 7. INTERVIEW TIME */}
+                          {/* INTERVIEW TIME */}
                           <td className="font-medium text-gray-700">
                             {inv.interviewTime || '—'}
                           </td>
 
-                          {/* 8. INTERVIEW MODE */}
+                          {/* INTERVIEW MODE */}
                           <td>
                             <span className="text-xs text-gray-600">{inv.interviewMode || 'Online'}</span>
                           </td>
 
-                          {/* 9. INTERVIEW STATUS */}
-                          <td>
-                            <span className={`inline-block rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${statusStyle}`}>
-                              {inv.status}
-                            </span>
-                          </td>
-
-                          {/* 10. INTERVIEW ROUND */}
+                          {/* INTERVIEW ROUND */}
                           <td>
                             <span className="rounded bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-700">
                               {inv.round}
                             </span>
                           </td>
 
-                          {/* 11. DECISION */}
-                          <td>
-                            <span className={`inline-block rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${decisionStyle}`}>
-                              {inv.decision}
-                            </span>
-                          </td>
-
-                          {/* 12. TA */}
+                          {/* TA */}
                           <td>
                             <span className="text-xs font-medium text-gray-700">
                               {inv.sourcingTA?.name || inv.taName || inv.candidateSubmission?.sourcedBy?.name || inv.interviewCoordinator?.name || '—'}
@@ -1318,30 +1106,6 @@ export default function InterviewTracker() {
                           {/* Actions */}
                           <td className="text-right">
                             <div className="flex items-center justify-end gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => handleOpenFeedback(inv)}
-                                className="it-btn-icon text-emerald-700 hover:bg-emerald-50"
-                                title="Feedback & Decision"
-                              >
-                                <FileText size={13} />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleOpenReschedule(inv)}
-                                className="it-btn-icon text-amber-700 hover:bg-amber-50"
-                                title="Reschedule Interview"
-                              >
-                                <Clock size={13} />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleOpenStatus(inv)}
-                                className="it-btn-icon text-blue-700 hover:bg-blue-50"
-                                title="Change Status"
-                              >
-                                <CheckCircle2 size={13} />
-                              </button>
                               {candidateSubId && (
                                 <button
                                   type="button"
@@ -1429,7 +1193,7 @@ export default function InterviewTracker() {
             </div>
 
             {loadingCalendar ? (
-              <div className="it-loading">Loading calendar events...</div>
+              <Skeleton rows={8} />
             ) : calendarEvents.length === 0 ? (
               <div className="it-empty">No interviews scheduled for this date range.</div>
             ) : (
@@ -1460,7 +1224,7 @@ export default function InterviewTracker() {
                             <div className="flex items-start justify-between gap-2">
                               <div>
                                 <span className="font-mono text-[10px] text-gray-400">{ev.interviewId}</span>
-                                <h4 className="text-xs font-bold text-gray-900">{ev.candidateName}</h4>
+                                <h4 className="text-xs font-bold text-gray-900"><CandidateName cvId={ev.cvId}>{personName(ev.candidateName)}</CandidateName></h4>
                                 <p className="text-[11px] text-gray-500">{ev.jobOrderId} — {ev.round}</p>
                               </div>
                               <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${statusClass}`}>
@@ -1510,7 +1274,7 @@ export default function InterviewTracker() {
               <button className="modal-close-btn" onClick={() => setShowScheduleModal(false)}>×</button>
             </div>
 
-            <form onSubmit={handleCreateInterviewSubmit} className="space-y-4 p-5">
+            <form onSubmit={handleCreateInterviewSubmit} {...scheduleCheck.formProps} className="space-y-4 p-5">
               {/* Select Eligible Candidate */}
               <div>
                 <label className="text-xs font-semibold text-gray-700">
@@ -1520,6 +1284,7 @@ export default function InterviewTracker() {
                   <div className="text-xs text-gray-400">Loading eligible candidates...</div>
                 ) : (
                   <select
+                    {...scheduleCheck.field('candidateSubmissionId')}
                     value={scheduleForm.candidateSubmissionId}
                     onChange={e => handleCandidateSelect(e.target.value)}
                     required
@@ -1533,6 +1298,7 @@ export default function InterviewTracker() {
                     ))}
                   </select>
                 )}
+                <FieldProblem problems={scheduleCheck.problems} name="candidateSubmissionId" />
               </div>
 
               {/* Position and Candidate Name Confirmation */}
@@ -1542,10 +1308,12 @@ export default function InterviewTracker() {
                   <input
                     type="text"
                     required
+                    {...scheduleCheck.field('candidateName')}
                     value={scheduleForm.candidateName}
                     onChange={e => setScheduleForm({ ...scheduleForm, candidateName: e.target.value })}
                     className="it-input mt-1"
                   />
+                  <FieldProblem problems={scheduleCheck.problems} name="candidateName" />
                 </div>
                 <div>
                   <label className="text-xs font-semibold text-gray-700">Interview Round *</label>
@@ -1578,10 +1346,12 @@ export default function InterviewTracker() {
                   <input
                     type="email"
                     placeholder="e.g. candidate@example.com"
+                    {...scheduleCheck.field('email')}
                     value={scheduleForm.email || ''}
                     onChange={e => setScheduleForm({ ...scheduleForm, email: e.target.value })}
                     className="it-input mt-1"
                   />
+                  <FieldProblem problems={scheduleCheck.problems} name="email" />
                 </div>
               </div>
 
@@ -1589,13 +1359,14 @@ export default function InterviewTracker() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-semibold text-gray-700">Interview Date *</label>
-                  <input
-                    type="date"
+                  <DateInput
                     required
+                    {...scheduleCheck.field('interviewDate')}
                     value={scheduleForm.interviewDate}
                     onChange={e => setScheduleForm({ ...scheduleForm, interviewDate: e.target.value })}
                     className="it-input mt-1"
                   />
+                  <FieldProblem problems={scheduleCheck.problems} name="interviewDate" />
                 </div>
                 <div>
                   <label className="text-xs font-semibold text-gray-700">Interview Time *</label>
@@ -1603,10 +1374,12 @@ export default function InterviewTracker() {
                     type="text"
                     required
                     placeholder="e.g. 10:30 AM or 14:30"
+                    {...scheduleCheck.field('interviewTime')}
                     value={scheduleForm.interviewTime}
                     onChange={e => setScheduleForm({ ...scheduleForm, interviewTime: e.target.value })}
                     className="it-input mt-1"
                   />
+                  <FieldProblem problems={scheduleCheck.problems} name="interviewTime" />
                 </div>
               </div>
 
@@ -1695,253 +1468,6 @@ export default function InterviewTracker() {
                 </button>
                 <button type="submit" className="btn-primary">
                   Confirm & Schedule
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* ========================================================= */}
-      {/* MODAL 2: RESCHEDULE INTERVIEW */}
-      {/* ========================================================= */}
-      {showRescheduleModal && selectedInterview && (
-        <div className="modal-overlay" onClick={() => setShowRescheduleModal(false)}>
-          <div className="modal it-modal max-w-lg" onClick={e => e.stopPropagation()}>
-            <div className="modal-header">
-              <h3>Reschedule Interview: {selectedInterview.interviewId}</h3>
-              <button className="modal-close-btn" onClick={() => setShowRescheduleModal(false)}>×</button>
-            </div>
-
-            <form onSubmit={handleRescheduleSubmit} className="space-y-4 p-5">
-              <div className="rounded-lg bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900">
-                <p className="font-semibold">Current Schedule:</p>
-                <p>{selectedInterview.candidateName} — {selectedInterview.round}</p>
-                <p>{selectedInterview.interviewDateStr} at {selectedInterview.interviewTime}</p>
-                <p className="mt-1 text-[11px] text-amber-700">
-                  Note: The previous schedule will be permanently preserved in the interview history.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-xs font-semibold text-gray-700">New Date *</label>
-                  <input
-                    type="date"
-                    required
-                    value={rescheduleForm.newDate}
-                    onChange={e => setRescheduleForm({ ...rescheduleForm, newDate: e.target.value })}
-                    className="it-input mt-1"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs font-semibold text-gray-700">New Time *</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. 11:30 AM"
-                    value={rescheduleForm.newTime}
-                    onChange={e => setRescheduleForm({ ...rescheduleForm, newTime: e.target.value })}
-                    className="it-input mt-1"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="text-xs font-semibold text-gray-700">Rescheduling Reason *</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. Candidate requested slot change, client panel unavailable"
-                  value={rescheduleForm.reason}
-                  onChange={e => setRescheduleForm({ ...rescheduleForm, reason: e.target.value })}
-                  className="it-input mt-1"
-                />
-              </div>
-
-              <div>
-                <label className="text-xs font-semibold text-gray-700">Updated Meeting Link / Location</label>
-                <input
-                  type="text"
-                  placeholder="Leave as is or update link"
-                  value={rescheduleForm.meetingLinkOrLocation}
-                  onChange={e => setRescheduleForm({ ...rescheduleForm, meetingLinkOrLocation: e.target.value })}
-                  className="it-input mt-1"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-3 pt-3 border-t border-gray-100">
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => setShowRescheduleModal(false)}
-                >
-                  Cancel
-                </button>
-                <button type="submit" className="btn-primary bg-amber-600 hover:bg-amber-700">
-                  Save Reschedule
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* ========================================================= */}
-      {/* MODAL 3: FEEDBACK & DECISION */}
-      {/* ========================================================= */}
-      {showFeedbackModal && selectedInterview && (
-        <div className="modal-overlay" onClick={() => setShowFeedbackModal(false)}>
-          <div className="modal it-modal max-w-xl" onClick={e => e.stopPropagation()}>
-            <div className="modal-header">
-              <h3>Interview Feedback & Decision: {selectedInterview.interviewId}</h3>
-              <button className="modal-close-btn" onClick={() => setShowFeedbackModal(false)}>×</button>
-            </div>
-
-            <form onSubmit={handleFeedbackSubmit} className="space-y-4 p-5">
-              <div className="rounded-lg bg-gray-50 p-3 text-xs text-gray-700">
-                <span className="font-bold text-gray-900">{selectedInterview.candidateName}</span> —{' '}
-                <span>{selectedInterview.round} ({selectedInterview.jobOrderId})</span>
-              </div>
-
-              <div>
-                <label className="text-xs font-semibold text-gray-700">Recruitment Decision *</label>
-                <select
-                  value={feedbackForm.decision}
-                  onChange={e => setFeedbackForm({ ...feedbackForm, decision: e.target.value })}
-                  className="it-input mt-1 font-semibold"
-                >
-                  {DECISIONS.map(d => (
-                    <option key={d} value={d}>{d}</option>
-                  ))}
-                </select>
-                <p className="mt-1 text-[11px] text-gray-400">
-                  Selecting 'Shortlisted' records the candidate's qualification for the next round without automatically progressing them.
-                </p>
-              </div>
-
-              <div>
-                <label className="text-xs font-semibold text-gray-700">Overall Feedback</label>
-                <textarea
-                  rows="2"
-                  placeholder="Summary of interview outcome and overall impression..."
-                  value={feedbackForm.feedback}
-                  onChange={e => setFeedbackForm({ ...feedbackForm, feedback: e.target.value })}
-                  className="it-input mt-1"
-                />
-              </div>
-
-              <div>
-                <label className="text-xs font-semibold text-gray-700">Interviewer's Comments</label>
-                <textarea
-                  rows="2"
-                  placeholder="Direct quotes or evaluation comments from the client interviewer..."
-                  value={feedbackForm.interviewerComments}
-                  onChange={e => setFeedbackForm({ ...feedbackForm, interviewerComments: e.target.value })}
-                  className="it-input mt-1"
-                />
-              </div>
-
-              <div>
-                <label className="text-xs font-semibold text-gray-700">Candidate Performance Notes</label>
-                <textarea
-                  rows="2"
-                  placeholder="Technical assessment, communication, problem-solving notes..."
-                  value={feedbackForm.candidatePerformanceNotes}
-                  onChange={e => setFeedbackForm({ ...feedbackForm, candidatePerformanceNotes: e.target.value })}
-                  className="it-input mt-1"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-xs font-semibold text-gray-700">Next Action</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Schedule Round 2, Request offer documents"
-                    value={feedbackForm.nextAction}
-                    onChange={e => setFeedbackForm({ ...feedbackForm, nextAction: e.target.value })}
-                    className="it-input mt-1"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs font-semibold text-gray-700">Target Next Round (if applicable)</label>
-                  <select
-                    value={feedbackForm.nextInterviewRound}
-                    onChange={e => setFeedbackForm({ ...feedbackForm, nextInterviewRound: e.target.value })}
-                    className="it-input mt-1"
-                  >
-                    <option value="">None / Not Applicable</option>
-                    {ROUNDS.map(r => (
-                      <option key={r} value={r}>{r}</option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-end gap-3 pt-3 border-t border-gray-100">
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => setShowFeedbackModal(false)}
-                >
-                  Cancel
-                </button>
-                <button type="submit" className="btn-primary">
-                  Save Feedback & Decision
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* ========================================================= */}
-      {/* MODAL 4: OPERATIONAL STATUS */}
-      {/* ========================================================= */}
-      {showStatusModal && selectedInterview && (
-        <div className="modal-overlay" onClick={() => setShowStatusModal(false)}>
-          <div className="modal it-modal max-w-sm" onClick={e => e.stopPropagation()}>
-            <div className="modal-header">
-              <h3>Update Operational Status</h3>
-              <button className="modal-close-btn" onClick={() => setShowStatusModal(false)}>×</button>
-            </div>
-
-            <form onSubmit={handleStatusSubmit} className="space-y-4 p-5">
-              <div>
-                <label className="text-xs font-semibold text-gray-700">Status *</label>
-                <select
-                  value={statusForm.status}
-                  onChange={e => setStatusForm({ ...statusForm, status: e.target.value })}
-                  className="it-input mt-1 font-semibold"
-                >
-                  {STATUSES.map(s => (
-                    <option key={s} value={s}>{s}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="text-xs font-semibold text-gray-700">Status Change Note</label>
-                <input
-                  type="text"
-                  placeholder="e.g. Candidate confirmed attendance"
-                  value={statusForm.note}
-                  onChange={e => setStatusForm({ ...statusForm, note: e.target.value })}
-                  className="it-input mt-1"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-3 pt-3 border-t border-gray-100">
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => setShowStatusModal(false)}
-                >
-                  Cancel
-                </button>
-                <button type="submit" className="btn-primary">
-                  Update Status
                 </button>
               </div>
             </form>

@@ -1,7 +1,11 @@
-import { useState, useEffect, useRef } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useState, useEffect, useRef, useCallback } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import PositionLink from '../components/PositionLink';
+import { useCardClosed } from '../hooks/useCardClosed';
 import { getArchiveSnapshots, getArchiveSnapshot, triggerSnapshot, triggerBackfill } from '../api/archive';
 import { getPositions, updatePosition } from '../api/positions';
+import PositionTabs from '../components/PositionTabs';
+import Skeleton from '../components/Skeleton';
 import './Archive.css';
 
 // ---- Constants (mirrors Positions.jsx) ----
@@ -148,20 +152,19 @@ function PositionHistoryTab() {
   const [updatingId, setUpdatingId] = useState(null);
   const [viewMode, setViewMode] = useState('table');
 
-  useEffect(() => {
-    const fetchPositions = async () => {
-      try {
-        const res = await getPositions();
-        const archived = res.data.filter(p => ARCHIVE_STATUSES.includes(p.status));
-        setPositions(archived);
-      } catch (err) {
-        setError(err.message);
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchPositions();
+  const fetchPositions = useCallback(async () => {
+    try {
+      const res = await getPositions();
+      const archived = res.data.filter(p => ARCHIVE_STATUSES.includes(p.status));
+      setPositions(archived);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
   }, []);
+  useEffect(() => { fetchPositions(); }, [fetchPositions]);
+  useCardClosed(fetchPositions);
 
   const handleStatusChange = async (pos, newStatus) => {
     const prevStatus = pos.status;
@@ -216,7 +219,7 @@ function PositionHistoryTab() {
     ? positions.filter(p => p.status.toLowerCase() === normalizedStatus.toLowerCase())
     : positions;
 
-  if (loading) return <div className="arch-loading">Loading position history...</div>;
+  if (loading) return <Skeleton rows={10} />;
   if (error) return <div className="arch-error">Error: {error}</div>;
 
   return (
@@ -314,7 +317,7 @@ function PositionHistoryTab() {
                     />
                   </td>
                   <td>
-                    <Link to={`/positions/${pos._id}`} className="arch-view-link">View</Link>
+                    <PositionLink id={pos._id} className="arch-view-link">View</PositionLink>
                   </td>
                 </tr>
               ))}
@@ -401,7 +404,7 @@ function WeeklySnapshotsTab() {
     }
   };
 
-  if (loading) return <div>Loading archive...</div>;
+  if (loading) return <Skeleton rows={10} />;
   if (error) return <div>Error: {error}</div>;
 
   return (
@@ -478,7 +481,7 @@ function WeeklySnapshotsTab() {
 
         <div className="snapshot-detail">
           {detailLoading ? (
-            <div>Loading snapshot...</div>
+            <Skeleton rows={10} />
           ) : selectedSnapshot ? (
             <>
               <div className="detail-header">
@@ -527,10 +530,7 @@ function Archive() {
   const tabParam = searchParams.get('tab');
 
   const [activeTab, setActiveTab] = useState(() => {
-    if (statusParam || tabParam === 'history') {
-      return 'history';
-    }
-    return 'snapshots';
+    return tabParam === 'snapshots' ? 'snapshots' : 'history';
   });
 
   useEffect(() => {
@@ -544,7 +544,7 @@ function Archive() {
     if (tab === 'snapshots') {
       const nextParams = new URLSearchParams(searchParams);
       nextParams.delete('status');
-      nextParams.delete('tab');
+      nextParams.set('tab', 'snapshots');
       setSearchParams(nextParams, { replace: true });
     } else {
       const nextParams = new URLSearchParams(searchParams);
@@ -555,21 +555,22 @@ function Archive() {
 
   return (
     <div className="archive">
-      <h1>Archive</h1>
+      <PositionTabs />
+      <h1>Closed positions</h1>
 
       {/* Tab bar */}
       <div className="arch-tab-bar">
         <button
-          className={`arch-tab ${activeTab === 'snapshots' ? 'arch-tab--active' : ''}`}
-          onClick={() => handleTabChange('snapshots')}
-        >
-          Weekly Snapshots
-        </button>
-        <button
           className={`arch-tab ${activeTab === 'history' ? 'arch-tab--active' : ''}`}
           onClick={() => handleTabChange('history')}
         >
-          Position History
+          Placed, Lost and Hold
+        </button>
+        <button
+          className={`arch-tab ${activeTab === 'snapshots' ? 'arch-tab--active' : ''}`}
+          onClick={() => handleTabChange('snapshots')}
+        >
+          Weekly snapshots
         </button>
       </div>
 

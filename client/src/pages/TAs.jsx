@@ -3,21 +3,12 @@ import { createPortal } from 'react-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { getTAs, createTA, updateTAStatus, deleteTA, updateTAColor, updateTAName, setTransferTarget } from '../api/tas';
 import { getPositions } from '../api/positions';
+import DeleteDialog from '../components/DeleteDialog';
+import Skeleton from '../components/Skeleton';
+import useOpenFromPlus from '../utils/useOpenFromPlus';
 import './TAs.css';
+import { TA_COLORS } from '../utils/taColors';
 
-// ---- Shared color palette (duplicated in Positions.jsx) ----
-const TA_COLORS = {
-  blue:       { bg: '#3b82f6', text: '#ffffff' },
-  yellow:     { bg: '#fde047', text: '#78350f' },
-  purple:     { bg: '#8b5cf6', text: '#ffffff' },
-  darkGreen:  { bg: '#166534', text: '#ffffff' },
-  lightGreen: { bg: '#59e48c', text: '#14532d' },
-  lightBlue:  { bg: '#7dd3fc', text: '#0c4a6e' },
-  turquoise:  { bg: '#14b8a6', text: '#ffffff' },
-  pink:       { bg: '#ec4899', text: '#ffffff' },
-  slate:      { bg: '#64748b', text: '#ffffff' },
-  maroon:     { bg: '#991b1b', text: '#ffffff' },
-};
 
 const POPOVER_WIDTH = 140;
 const POPOVER_GAP = 6;
@@ -112,6 +103,7 @@ function TAs() {
   const [updating, setUpdating] = useState(null);
   const [settingReceiver, setSettingReceiver] = useState(null);
   const [deleting, setDeleting] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
 
   // Popover is now portaled to document.body, so it needs viewport-relative
   // coordinates instead of relying on CSS anchoring inside the table.
@@ -202,6 +194,7 @@ function TAs() {
     }
     setShowModal(true);
   };
+  useOpenFromPlus(() => handleOpenModal());
 
   const handleCloseModal = () => {
     setShowModal(false);
@@ -259,22 +252,17 @@ function TAs() {
     }
   };
 
-  const handleDelete = async (id, name) => {
-    const assignedCount = countAssignedPositions(id);
-    const receiver = tas.find(t => t.isTransferTarget);
-
-    if (assignedCount > 0) {
-      if (!receiver) {
-        alert('Set a transfer receiver first.');
-        return;
-      }
-      if (!window.confirm(`This TA has ${assignedCount} position(s). They will be moved to ${receiver.name}. Continue?`)) {
-        return;
-      }
-    } else {
-      if (!window.confirm(`Delete TA "${name}"?`)) return;
+  const receiver = tas.find(t => t.isTransferTarget);
+  const askDelete = (ta) => {
+    if (countAssignedPositions(ta._id) > 0 && !receiver) {
+      alert('Set a transfer receiver first.');
+      return;
     }
+    setDeleteTarget(ta);
+  };
 
+  const handleDelete = async () => {
+    const id = deleteTarget._id;
     setDeleting(id);
     try {
       await deleteMutation.mutateAsync(id);
@@ -283,11 +271,12 @@ function TAs() {
       alert(msg);
     } finally {
       setDeleting(null);
+      setDeleteTarget(null);
     }
   };
 
   // ---- Render ----
-  if (loading) return <div>Loading TAs...</div>;
+  if (loading) return <Skeleton page rows={12} />;
   if (error) return <div>Error: {error.message}</div>;
 
   const activePopoverTA = colorPopover ? tas.find(t => t._id === colorPopover.id) : null;
@@ -382,7 +371,7 @@ function TAs() {
                       )}
                       <button
                         className="action-delete"
-                        onClick={() => handleDelete(ta._id, ta.name)}
+                        onClick={() => askDelete(ta)}
                         disabled={deleting === ta._id || ta.isTransferTarget}
                         title={ta.isTransferTarget ? 'Transfer receiver cannot be deleted' : ''}
                       >
@@ -442,6 +431,13 @@ function TAs() {
           </div>
         </>,
         document.body
+      )}
+
+      {deleteTarget && (
+        <DeleteDialog title="Delete TA" busy={Boolean(deleting)} onConfirm={handleDelete} onCancel={() => setDeleteTarget(null)}>
+          <strong>{deleteTarget.name}</strong> will be deleted for good.
+          {countAssignedPositions(deleteTarget._id) > 0 && ` Their ${countAssignedPositions(deleteTarget._id)} position(s) move to ${receiver.name}.`}
+        </DeleteDialog>
       )}
 
       {showModal && (

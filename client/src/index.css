@@ -18,8 +18,8 @@
   --color-forest-900: #0B1F17;
   --color-forest-950: #07130D;
 
-  --font-display: "Poppins", "Segoe UI", sans-serif;
-  --font-body: "Inter", "Segoe UI", sans-serif;
+  --font-display: "Manrope", "Segoe UI", sans-serif;
+  --font-body: "Manrope", "Segoe UI", sans-serif;
   --font-hero: "Petit Formal Script", cursive;
 
   --shadow-glow: 0 0 40px rgba(79, 174, 121, 0.35);
@@ -49,7 +49,7 @@
   --shadow-md: 0 2px 8px rgba(0,0,0,0.08);
 
   --font-display: "Archivo Black", "Segoe UI", sans-serif;
-  --font-body: "Inter", "Segoe UI", sans-serif;
+  --font-body: "Manrope", "Segoe UI", sans-serif;
 
   /* Standardized Wide-Screen Layout Tokens (~95-96% viewport width on desktop) */
   --app-max-width: 1920px;
@@ -95,10 +95,6 @@ button {
 /* ============================================================
    Shared Wide-Screen Application Containers & Responsive Grids
    ============================================================ */
-.app-navbar {
-  padding-inline: var(--app-pad-x);
-}
-
 .app-page-container {
   width: 100%;
   max-width: var(--app-max-width);
@@ -123,5 +119,25 @@ button {
 @media (max-width: 640px) {
   .dashboard-stats-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* ---------- Pop-up windows: quick fade and slight zoom when they open ---------- */
+@keyframes popup-fade {
+  from { opacity: 0; }
+}
+@keyframes popup-zoom {
+  from { opacity: 0; transform: scale(0.96) translateY(8px); }
+}
+:is(.modal-overlay, .cv-submodal-overlay, .dab-modal-overlay, .ss-overlay, .popup-motion) {
+  animation: popup-fade 0.15s ease-out;
+}
+:is(.modal-overlay, .cv-submodal-overlay, .dab-modal-overlay, .ss-overlay, .popup-motion) > * {
+  animation: popup-zoom 0.2s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.modal-overlay, .cv-submodal-overlay, .dab-modal-overlay, .ss-overlay, .popup-motion),
+  :is(.modal-overlay, .cv-submodal-overlay, .dab-modal-overlay, .ss-overlay, .popup-motion) > * {
+    animation: none;
   }
 }

@@ -1,5 +1,20 @@
 const PositionHistory = require('../models/PositionHistory');
 const TA = require('../models/TA');
+const Client = require('../models/Client');
+
+const ID = /[0-9a-fA-F]{24}/g;
+const DAY = /^\d{4}-\d{2}-\d{2}(T[\d:.]+Z)?$/;
+// Fields saved as ids: people read names, so the ids are looked up here
+const NAMED = { assignee: TA, parallelAssignees: TA, client: Client };
+
+const readable = (field, value, names) => {
+  if (!value) return value;
+  if (NAMED[field]) return (value.match(ID) || []).map(id => names[id.toLowerCase()] || 'Unknown').join(', ') || 'None';
+  if (field === 'expectedCloseDate' && DAY.test(value)) {
+    return new Date(value).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+  }
+  return value;
+};
 
 // GET full change history for one position
 async function getHistoryForPosition(req, res) {
@@ -9,36 +24,21 @@ async function getHistoryForPosition(req, res) {
       .sort({ changedAt: -1 })
       .lean();
 
-    // Collect all unique TA ObjectIds from assignee fields
-    const taIds = new Set();
-    for (const h of history) {
-      if (h.field === 'assignee') {
-        if (h.oldValue && /^[0-9a-fA-F]{24}$/.test(h.oldValue.trim())) taIds.add(h.oldValue.trim());
-        if (h.newValue && /^[0-9a-fA-F]{24}$/.test(h.newValue.trim())) taIds.add(h.newValue.trim());
-      }
-    }
+    const idsFor = (model) => [...new Set(history
+      .filter(h => NAMED[h.field] === model)
+      .flatMap(h => `${h.oldValue || ''} ${h.newValue || ''}`.match(ID) || []))];
+    const [tas, clients] = await Promise.all([
+      TA.find({ _id: { $in: idsFor(TA) } }).select('name').lean(),
+      Client.find({ _id: { $in: idsFor(Client) } }).select('clientName').lean()
+    ]);
+    const names = Object.fromEntries([...tas, ...clients].map(x => [String(x._id), x.name || x.clientName]));
 
-    let taMap = {};
-    if (taIds.size > 0) {
-      const tas = await TA.find({ _id: { $in: Array.from(taIds) } }).select('name').lean();
-      tas.forEach(t => {
-        taMap[String(t._id)] = t.name;
-      });
-    }
-
-    // Attach resolved labels for display convenience while preserving raw values
-    const enriched = history.map(h => {
-      if (h.field === 'assignee') {
-        return {
-          ...h,
-          resolvedOldValue: taMap[h.oldValue] || h.oldValue,
-          resolvedNewValue: taMap[h.newValue] || h.newValue
-        };
-      }
-      return h;
-    });
-
-    res.json(enriched);
+    // The raw values stay; the readable ones are added beside them
+    res.json(history.map(h => ({
+      ...h,
+      resolvedOldValue: readable(h.field, h.oldValue, names),
+      resolvedNewValue: readable(h.field, h.newValue, names)
+    })));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

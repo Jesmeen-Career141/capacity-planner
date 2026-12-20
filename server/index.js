@@ -20,6 +20,14 @@ const taActivityDashboardRoutes = require('./routes/taActivityDashboardRoutes');
 const interviewRoutes = require('./routes/interviewRoutes');
 const attemptRoutes = require('./routes/attemptRoutes');
 const placementRoutes = require('./routes/placementRoutes');
+const authRoutes = require('./routes/authRoutes');
+const userRoutes = require('./routes/userRoutes');
+const jobDescriptionRoutes = require('./routes/jobDescriptionRoutes');
+const { getMyWork } = require('./controllers/myWorkController');
+const { getRankings, saveRanking, getPositionProgress } = require('./controllers/rankingController');
+const { getResults } = require('./controllers/resultsController');
+const taShares = require('./controllers/taShareController');
+const { requireAuth, requireOwnPassword, requireAdmin } = require('./middleware/auth');
 
 
 const app = express();
@@ -82,13 +90,24 @@ app.get('/api/ping', (req, res) => {
   res.json({ message: 'pong' });
 });
 
+// Sign-in. Everything below it needs a signed-in user.
+app.use('/api/auth', authRoutes);
+app.use('/api', requireAuth, requireOwnPassword);
+
+// Open to every signed-in user, TAs included (read-only, own work only)
+app.get('/api/my-work', getMyWork);
+app.use('/api/events', eventRoutes);
+app.use('/api/job-descriptions', jobDescriptionRoutes); // each route checks who may read or change
+
+// Everything below this line is for admins only. New routes are admin-only by default.
+app.use('/api', requireAdmin);
+app.use('/api/users', userRoutes);
 app.use('/api/tas', taRoutes);
 app.use('/api/clients', clientRoutes);
 app.use('/api/positions', positionRoutes);
 app.use('/api/archive', archiveRoutes);
 app.use('/api/position-history', positionHistoryRoutes);
 app.use('/api/weekly-allocations', weeklyAllocationRoutes);
-app.use('/api/events', eventRoutes);
 app.use('/api/color-legend', require('./routes/colorLegend'));
 app.use('/api/strategy-tracker', strategyTrackerRoutes);
 app.use('/api/cvs', cvRoutes);
@@ -101,6 +120,14 @@ app.use('/api/ta-dashboard', taActivityDashboardRoutes);
 app.use('/api/interviews', interviewRoutes);
 app.use('/api/attempts', attemptRoutes);
 app.use('/api/placements', placementRoutes);
+app.get('/api/rankings', getRankings);
+app.put('/api/rankings', saveRanking);
+app.get('/api/position-progress', getPositionProgress);
+app.get('/api/results', getResults);
+app.get('/api/ta-shares', taShares.listShares);
+app.post('/api/ta-shares', taShares.createShare);
+app.put('/api/ta-shares/:id', taShares.updateShare);
+app.delete('/api/ta-shares/:id', taShares.deleteShare);
 
 // Centralized error handler for CORS & uncaught API errors
 app.use((err, req, res, next) => {

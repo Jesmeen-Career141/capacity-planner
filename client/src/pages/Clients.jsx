@@ -1,9 +1,14 @@
 import { useState, useEffect, useMemo } from 'react';
 import { getClients, createClient, updateClient, deleteClient } from '../api/clients';
+import DeleteDialog from '../components/DeleteDialog';
+import Skeleton from '../components/Skeleton';
+import { searchList } from '../utils/search';
+import useOpenFromPlus from '../utils/useOpenFromPlus';
 import './Clients.css';
 
 function Clients() {
   const [loading, setLoading] = useState(true);
+  const [deleteTarget, setDeleteTarget] = useState(null);
   const [error, setError] = useState(null);
   const [clients, setClients] = useState([]);
   const [searchQuery, setSearchQuery] = useState('');
@@ -45,11 +50,7 @@ function Clients() {
   };
 
   const filteredAndSortedClients = useMemo(() => {
-    const trimmedQuery = searchQuery.trim().toLowerCase();
-    let result = clients;
-    if (trimmedQuery) {
-      result = result.filter(c => c.clientName?.toLowerCase().includes(trimmedQuery));
-    }
+    const result = searchList(clients, searchQuery, c => c.clientName).items;
 
     return [...result].sort((a, b) => {
       if (sortBy === 'name-asc') {
@@ -83,6 +84,7 @@ function Clients() {
     setDeleteError(null);
     setShowModal(true);
   };
+  useOpenFromPlus(() => handleOpenModal());
 
   const handleCloseModal = () => {
     setShowModal(false);
@@ -133,8 +135,8 @@ function Clients() {
     }
   };
 
-  const handleDelete = async (id, clientName) => {
-    if (!window.confirm(`Delete client "${clientName}"? This will fail if any positions reference it.`)) return;
+  const handleDelete = async () => {
+    const id = deleteTarget._id;
     setDeleting(id);
     setDeleteError(null);
     try {
@@ -143,13 +145,13 @@ function Clients() {
     } catch (err) {
       const msg = err.response?.data?.error || 'Failed to delete client';
       setDeleteError(msg);
-      alert(msg);
     } finally {
       setDeleting(null);
+      setDeleteTarget(null);
     }
   };
 
-  if (loading) return <div>Loading clients...</div>;
+  if (loading) return <Skeleton page rows={12} />;
   if (error) return <div>Error: {error}</div>;
 
   return (
@@ -224,7 +226,7 @@ function Clients() {
                   <td className="client-date-cell">{formatCreatedDate(client.createdAt)}</td>
                   <td className="actions-cell">
                     <button className="action-edit" onClick={() => handleOpenModal(client)}>Edit</button>
-                    <button className="action-delete" onClick={() => handleDelete(client._id, client.clientName)} disabled={deleting === client._id}>
+                    <button className="action-delete" onClick={() => setDeleteTarget(client)} disabled={deleting === client._id}>
                       {deleting === client._id ? '...' : 'Delete'}
                     </button>
                   </td>
@@ -234,6 +236,12 @@ function Clients() {
           </table>
         )}
       </div>
+
+      {deleteTarget && (
+        <DeleteDialog title="Delete client" busy={Boolean(deleting)} onConfirm={handleDelete} onCancel={() => setDeleteTarget(null)}>
+          <strong>{deleteTarget.clientName}</strong> will be deleted for good. A client that still has positions is not deleted.
+        </DeleteDialog>
+      )}
 
       {/* Modal */}
       {showModal && (

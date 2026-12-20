@@ -4,7 +4,10 @@ import { useQueryClient } from '@tanstack/react-query';
 import { createPosition, getPositions } from '../api/positions';
 import { getClients } from '../api/clients';
 import { getActiveTAs } from '../api/tas';
+import FieldProblem from '../components/FieldProblem';
+import useFieldCheck from '../utils/useFieldCheck';
 import SalaryPackagePicker from '../components/SalaryPackagePicker';
+import DateInput from '../components/DateInput';
 import './NewPosition.css';
 
 function NewPosition() {
@@ -35,6 +38,11 @@ function NewPosition() {
     remarks: ''
   });
   const [error, setError] = useState('');
+
+  const { problems, formProps, field, checkAll } = useFieldCheck({
+    jobOrderId: (value) => (existingPositions.some(p => p.jobOrderId?.toLowerCase() === value.toLowerCase()) ? `${value} is already used.` : ''),
+    expectedCloseDate: (value) => (value && value < formData.receivedDate ? 'This is before the received date.' : ''),
+  });
 
   // Check for possible existing positions with matching client and similar position title
   const possibleMatches = useMemo(() => {
@@ -111,11 +119,7 @@ function NewPosition() {
     e.preventDefault();
     setError('');
 
-    // Validate required fields
-    if (!formData.jobOrderId.trim()) return setError('Job Order ID is required');
-    if (!formData.client) return setError('Client is required');
-    if (!formData.position.trim()) return setError('Position title is required');
-    if (!formData.pLevel) return setError('P Level is required');
+    if (!checkAll(e.currentTarget)) return;
 
     setLoading(true);
     try {
@@ -147,29 +151,33 @@ function NewPosition() {
   return (
     <div className="new-position">
       <h1>New Position</h1>
-      <form onSubmit={handleSubmit} className="new-position-form">
+      <form onSubmit={handleSubmit} {...formProps} className="new-position-form">
+        <p className="form-note">Only the fields with * are needed. You can add the rest later.</p>
         {error && <div className="form-error">{error}</div>}
 
         <div className="form-row">
           <div className="form-group">
             <label>Job Order ID *</label>
             <input
-              name="jobOrderId"
+              {...field('jobOrderId')}
+              required
               value={formData.jobOrderId}
               onChange={handleChange}
               placeholder="e.g., JO-001"
               disabled={loadingId}
             />
+            <FieldProblem problems={problems} name="jobOrderId" />
             {loadingId && <span className="field-loader">Generating ID...</span>}
           </div>
           <div className="form-group">
             <label>Client *</label>
-            <select name="client" value={formData.client} onChange={handleChange}>
+            <select {...field('client')} required value={formData.client} onChange={handleChange}>
               <option value="">Select client...</option>
               {clients.map(c => (
                 <option key={c._id} value={c._id}>{c.clientName}</option>
               ))}
             </select>
+            <FieldProblem problems={problems} name="client" />
           </div>
         </div>
 
@@ -177,11 +185,13 @@ function NewPosition() {
           <div className="form-group">
             <label>Position Title *</label>
             <input
-              name="position"
+              {...field('position')}
+              required
               value={formData.position}
               onChange={handleChange}
               placeholder="e.g., Senior Java Developer"
             />
+            <FieldProblem problems={problems} name="position" />
           </div>
           <div className="form-group">
             <label>P Level *</label>
@@ -288,8 +298,7 @@ function NewPosition() {
         <div className="form-row">
           <div className="form-group">
             <label>Received Date</label>
-            <input
-              type="date"
+            <DateInput
               name="receivedDate"
               value={formData.receivedDate}
               onChange={handleChange}
@@ -297,12 +306,12 @@ function NewPosition() {
           </div>
           <div className="form-group">
             <label>Expected Close Date</label>
-            <input
-              type="date"
-              name="expectedCloseDate"
+            <DateInput
+              {...field('expectedCloseDate')}
               value={formData.expectedCloseDate}
               onChange={handleChange}
             />
+            <FieldProblem problems={problems} name="expectedCloseDate" />
           </div>
         </div>
 

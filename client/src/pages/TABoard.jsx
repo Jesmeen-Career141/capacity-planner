@@ -1,18 +1,26 @@
 import { useState, useCallback, useRef, useLayoutEffect, useMemo, useEffect } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
-import { motion, AnimatePresence } from 'framer-motion';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ChevronUp, ChevronDown, GripVertical, Pencil } from 'lucide-react';
-import { getPositions, assignPosition, setFlagOverride } from '../api/positions';
-import { getArchiveSnapshots, getArchiveSnapshot } from '../api/archive';
+import { ChevronUp, ChevronDown, EyeOff, GripVertical } from 'lucide-react';
+import { getPositions } from '../api/positions';
 import { getActiveTAs, reorderTAs } from '../api/tas';
 import { getWeeklyAllocationsBatch, updateWeeklyAllocationCell, updateWeeklyAllocationAddOns, setLeaveBulk } from '../api/weeklyAllocations';
 import './TABoard.css';
 import { useLiveRefresh } from '../hooks/useLiveRefresh';
 import { formatSalary } from '../utils/salaryFormatter';
 import PositionDetailModal from '../components/PositionDetailModal';
-import CompactEditPopover from '../components/CompactEditPopover';
+import RankingBoard from '../components/RankingBoard';
+import { roleChipStyle } from '../utils/roleChip';
+import { ProgressContext } from '../components/ProgressContext';
+import Skeleton from '../components/Skeleton';
+import TabPill from '../components/TabPill';
+import { getPositionProgress } from '../api/planning';
+import { offerUndo } from '../api/savedEvent';
+import { positionText, searchList } from '../utils/search';
+import LeaveWindow from '../components/LeaveWindow';
+import MonthPicker from '../components/MonthPicker';
+import FloatingPositions from '../components/FloatingPositions';
 
 // ---- CONSTANTS ----
 const CARD_DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
@@ -27,16 +35,6 @@ const DAY_LABELS = { mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri',
 
 
 // ---- HELPERS ----
-
-const ROLE_PALETTE = ['--flag-red', '--flag-yellow', '--flag-green', '--flag-orange', '--flag-purple', '--role-blue', '--role-teal', '--role-neutral'];
-function roleChipStyle(title) {
-  if (!title) return { background: 'var(--color-bg)', color: 'var(--color-text-muted)' };
-  let hash = 0;
-  for (let i = 0; i < title.length; i++) hash = (hash * 31 + title.charCodeAt(i)) >>> 0;
-  const varName = ROLE_PALETTE[hash % ROLE_PALETTE.length];
-  const c = `var(${varName})`;
-  return { background: `color-mix(in srgb, ${c} 16%, white)`, color: c };
-}
 
 // ===== UTC DATE HELPERS =====
 const DAY_OFFSETS = { mon: 0, tue: 1, wed: 2, thu: 3, fri: 4, sat: 5, sun: 6 };
@@ -120,6 +118,11 @@ function buildMonthOptions() {
 const MONTH_OPTIONS = buildMonthOptions();
 const CURRENT_MONTH_IDX = 12;
 
+const TABLE_CHOICES_KEY = 'taBoardTables';
+const readTableChoices = () => {
+  try { return JSON.parse(localStorage.getItem(TABLE_CHOICES_KEY)) || {}; } catch { return {}; }
+};
+
 const TODAY = new Date();
 const TODAY_ISO = toISODate(TODAY);
 
@@ -186,12 +189,6 @@ function CheckIcon() {
   );
 }
 
-function daysSince(dateStr) {
-  if (!dateStr) return null;
-  const diff = Date.now() - new Date(dateStr).getTime();
-  return Math.max(0, Math.floor(diff / (1000 * 60 * 60 * 24)));
-}
-
 // ---- Popover (portal) ----
 function Popover({ anchorRef, isOpen, onClose, children, width = 420 }) {
   const [style, setStyle] = useState(null);
@@ -236,6 +233,7 @@ function Popover({ anchorRef, isOpen, onClose, children, width = 420 }) {
         position: 'fixed',
         left,
         top,
+        transformOrigin: `${rect.left + rect.width / 2 - left}px ${top > rect.top ? '0%' : '100%'}`, // grows from the clicked cell
         width: effectiveWidth,
         maxWidth: `calc(100vw - ${margin * 2}px)`,
         minHeight: width >= 350 ? Math.min(220, maxHeight) : undefined,
@@ -275,211 +273,8 @@ function Popover({ anchorRef, isOpen, onClose, children, width = 420 }) {
 
 // ---- PositionDetailModal is imported from ../components/PositionDetailModal ----
 
-// ---- Leave / Holiday Modal ----
-function CloseIcon() {
-  return (
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <line x1="18" y1="6" x2="6" y2="18" />
-      <line x1="6" y1="6" x2="18" y2="18" />
-    </svg>
-  );
-}
-
-function LeaveModal({ tas, onClose, onSave, saving }) {
-  const [selectedTAs, setSelectedTAs] = useState([]);
-  const [startDate, setStartDate] = useState('');
-  const [endDate, setEndDate] = useState('');
-  const [leaveType, setLeaveType] = useState('leave');
-
-  const allSelected = selectedTAs.length === tas.length && tas.length > 0;
-  const toggleTA = (id) =>
-    setSelectedTAs(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
-  const toggleAll = () => setSelectedTAs(allSelected ? [] : tas.map(t => t._id));
-
-  const canSave = selectedTAs.length > 0 && startDate && endDate && startDate <= endDate;
-
-  return (
-    <motion.div
-      className="modal-overlay"
-      onClick={onClose}
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-    >
-      <motion.div
-        className="modal"
-        onClick={e => e.stopPropagation()}
-        initial={{ scale: 0.9, opacity: 0 }}
-        animate={{ scale: 1, opacity: 1 }}
-        exit={{ scale: 0.9, opacity: 0 }}
-        transition={{ type: 'spring', stiffness: 350, damping: 28 }}
-      >
-        <div className="modal-header">
-          <h2>Mark Leave / Holiday</h2>
-          <button className="modal-close-btn" onClick={onClose}>
-            <CloseIcon />
-          </button>
-        </div>
-
-        <div className="modal-body">
-          <div className="modal-field">
-            <label>Type</label>
-            <div className="leave-type-toggle">
-              <button
-                type="button"
-                className={leaveType === 'leave' ? 'active' : ''}
-                onClick={() => setLeaveType('leave')}
-              >
-                Leave
-              </button>
-              <button
-                type="button"
-                className={leaveType === 'holiday' ? 'active' : ''}
-                onClick={() => setLeaveType('holiday')}
-              >
-                Holiday
-              </button>
-            </div>
-          </div>
-
-          <div className="modal-field">
-            <label>Team members {leaveType === 'holiday' ? '(use "Select all" for a common holiday)' : ''}</label>
-            <button
-              type="button"
-              className="cell-popover-option cell-popover-option--simple"
-              onClick={toggleAll}
-            >
-              <span className="cpo-check">{allSelected && <CheckIcon />}</span>
-              <span className="cpo-text">Select all</span>
-            </button>
-            <div className="leave-ta-list">
-              {tas.map(ta => (
-                <button
-                  type="button"
-                  key={ta._id}
-                  className="cell-popover-option cell-popover-option--simple"
-                  onClick={() => toggleTA(ta._id)}
-                >
-                  <span className="cpo-check">{selectedTAs.includes(ta._id) && <CheckIcon />}</span>
-                  <span className="cpo-text">{ta.name}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="modal-field-row">
-            <div className="modal-field">
-              <label>From</label>
-              <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} />
-            </div>
-            <div className="modal-field">
-              <label>To</label>
-              <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)} />
-            </div>
-          </div>
-        </div>
-
-        <div className="modal-footer">
-          <button className="btn-secondary" onClick={onClose}>Cancel</button>
-          <button
-            className="btn-primary"
-            disabled={!canSave || saving}
-            onClick={() => onSave({ taIds: selectedTAs, startDate, endDate, leaveType })}
-          >
-            {saving ? 'Saving...' : 'Apply'}
-          </button>
-        </div>
-      </motion.div>
-    </motion.div>
-  );
-}
-
-// ---- PositionPool (archived positions are hidden) ----
-function PositionPool({ positions, onPositionClick }) {
-  const [searchTerm, setSearchTerm] = useState('');
-
-  const filtered = positions.filter(p => {
-    if (ARCHIVE_STATUSES.includes(p.status)) return false;
-    const term = searchTerm.toLowerCase();
-    return (
-      p.position?.toLowerCase().includes(term) ||
-      p.client?.clientName?.toLowerCase().includes(term) ||
-      p.jobOrderId?.toLowerCase().includes(term)
-    );
-  });
-
-  const sorted = [...filtered].sort((a, b) => {
-    const clientA = (a.client?.clientName || '').toLowerCase();
-    const clientB = (b.client?.clientName || '').toLowerCase();
-    if (clientA !== clientB) return clientA.localeCompare(clientB);
-    return (a.position || '').localeCompare(b.position || '');
-  });
-
-  return (
-    <aside className="position-pool">
-      <div className="pool-header">Position Pool</div>
-      <div className="pool-search">
-        <input
-          type="text"
-          placeholder="Search by title, client, or JO#"
-          value={searchTerm}
-          onChange={e => setSearchTerm(e.target.value)}
-        />
-      </div>
-      <div className="pool-cards">
-        {sorted.length === 0 && <p className="pool-empty">No positions found</p>}
-        {sorted.map(pos => {
-          const isNew = (pos.allocationRounds?.length ?? 0) === 0;
-          const flagList = pos.flags ? Object.values(pos.flags).filter(f => f !== null) : [];
-          const openDays = daysSince(pos.createdAt);
-          return (
-            <div
-              key={pos._id}
-              className="pool-card"
-              role="button"
-              tabIndex={0}
-              onClick={() => onPositionClick(pos)}
-              onKeyDown={e => e.key === 'Enter' && onPositionClick(pos)}
-            >
-              <div className="pool-card-top">
-                <span className={`pool-plevel pool-plevel--${pos.pLevel}`}>{pos.pLevel}</span>
-              </div>
-              <div className="pool-card-client">{pos.client?.clientName || '—'}</div>
-              <div className="pool-card-title">{pos.position}</div>
-              <div className="pool-card-meta">
-                <span>LS: {pos.lsCount ?? '-'}</span>
-                <span>CV: {pos.cvCount ?? '-'}</span>
-                {openDays !== null && (
-                  <span className="pool-days-badge" title="Days since this position was created">
-                    {openDays}d open
-                  </span>
-                )}
-                <span className={`pool-badge pool-badge--${isNew ? 'new' : 'round'}`}>
-                  {isNew ? 'New' : `Rd ${pos.allocationRounds.length}`}
-                </span>
-              </div>
-              {flagList.length > 0 && (
-                <div className="pool-card-flags">
-                  {flagList.map((flag, idx) => (
-                    <span
-                      key={idx}
-                      className="pool-flag-dot"
-                      style={{ background: `var(--flag-${flag.color})` }}
-                      title={flag.label}
-                    />
-                  ))}
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
-    </aside>
-  );
-}
-
 // ---- PackageTooltip (portal-based, hover + focus, auto-flip) ----
-function PackageTooltip({ anchorRef, visible, salary, packageRange, clientName, positionTitle }) {
+function PackageTooltip({ anchorRef, visible, position }) {
   const [style, setStyle] = useState(null);
   const [placement, setPlacement] = useState('top');
   const tooltipRef = useRef(null);
@@ -487,7 +282,7 @@ function PackageTooltip({ anchorRef, visible, salary, packageRange, clientName, 
   useLayoutEffect(() => {
     if (!visible || !anchorRef.current) { setStyle(null); return; }
     const rect = anchorRef.current.getBoundingClientRect();
-    const TOOLTIP_HEIGHT = 120; // 3 rows, allows for some wrapping
+    const TOOLTIP_HEIGHT = 140; // allows for a title on two lines
     const ARROW_SIZE = 7;
     const GAP = 6;
     const spaceAbove = rect.top;
@@ -496,7 +291,7 @@ function PackageTooltip({ anchorRef, visible, salary, packageRange, clientName, 
 
     // Horizontal centering, clamped to viewport
     const centreX = rect.left + rect.width / 2;
-    const TOOLTIP_W = 260;
+    const TOOLTIP_W = 280;
     let left = centreX - TOOLTIP_W / 2;
     const MARGIN = 8;
     if (left < MARGIN) left = MARGIN;
@@ -519,8 +314,8 @@ function PackageTooltip({ anchorRef, visible, salary, packageRange, clientName, 
 
   if (!visible || !style) return null;
 
-  const formatted = formatSalary(salary, packageRange);
-  const pkg = formatted && formatted.trim() ? formatted.trim() : 'Not specified';
+  const formatted = formatSalary(position.salary, position.packageRange);
+  const pkg = formatted?.trim();
 
   return createPortal(
     <div
@@ -529,18 +324,12 @@ function PackageTooltip({ anchorRef, visible, salary, packageRange, clientName, 
       style={style}
       role="tooltip"
     >
-      <div className="pkg-tooltip-row">
-        <span className="pkg-tooltip-label">Client</span>
-        <span className="pkg-tooltip-value">{clientName || '—'}</span>
+      <div className="pkg-tooltip-top">
+        <span className="pkg-tooltip-client">{position.client?.clientName || '—'}</span>
+        {position.pLevel && <span className={`pkg-tooltip-level pkg-tooltip-level--${position.pLevel}`}>{position.pLevel}</span>}
       </div>
-      <div className="pkg-tooltip-row">
-        <span className="pkg-tooltip-label">Position</span>
-        <span className="pkg-tooltip-value">{positionTitle || '—'}</span>
-      </div>
-      <div className="pkg-tooltip-row">
-        <span className="pkg-tooltip-label">Package</span>
-        <span className="pkg-tooltip-value">{pkg}</span>
-      </div>
+      <div className="pkg-tooltip-title">{position.position || '—'}</div>
+      <div className={`pkg-tooltip-package${pkg ? '' : ' pkg-tooltip-package--none'}`}>{pkg || 'No package added yet'}</div>
     </div>,
     document.body
   );
@@ -570,6 +359,7 @@ function AddOnChip({ position, moreCount = 0, onClick, isCellOpen }) {
       <button
         ref={chipRef}
         type="button"
+        data-position-id={position._id}
         className="addon-chip"
         onClick={onClick}
         onMouseEnter={showTooltip}
@@ -584,17 +374,37 @@ function AddOnChip({ position, moreCount = 0, onClick, isCellOpen }) {
       <PackageTooltip
         anchorRef={chipRef}
         visible={tooltipVisible && !isCellOpen}
-        salary={position.salary}
-        packageRange={position.packageRange}
-        clientName={position.client?.clientName}
-        positionTitle={position.position}
+        position={position}
       />
     </>
   );
 }
 
+// Slides a position into its slot, with a short green glow to show where it landed
+function slideIntoSlot(el) {
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  el.animate(
+    [
+      { opacity: 0, transform: 'translateY(-16px) scale(0.96)' },
+      { opacity: 1, transform: 'none' },
+    ],
+    { duration: 260, easing: 'cubic-bezier(0.2, 0.8, 0.3, 1)' }
+  );
+  el.animate(
+    [
+      { boxShadow: '0 0 0 3px rgba(47, 138, 90, 0.5)' },
+      { boxShadow: '0 0 0 3px rgba(47, 138, 90, 0)' },
+    ],
+    { duration: 700, easing: 'ease-out' }
+  );
+}
+
+// A TA's board only takes positions that have this TA in Positions, as the main or a helping TA
+const isUnderTA = (position, taId) =>
+  [position.assignee, ...(position.parallelAssignees || [])].some(ta => String(ta?._id || ta) === String(taId));
+
 // ---- GridCell (with hover state + leave/holiday + dual position slot + calendar date support) ----
-function GridCell({ dayCell, positions, isOpen, onToggle, onSelect, onSetLeave, dateShort, inMonth = true, workView = 'both', recentPositionIds = [] }) {
+function GridCell({ ta, dayCell, positions, isOpen, onToggle, onSelect, onSetLeave, dateShort, inMonth = true, workView = 'both', recentPositionIds = [] }) {
   const [searchTerm, setSearchTerm] = useState('');
   const [activeSlot, setActiveSlot] = useState(1);
   const [tooltip1Visible, setTooltip1Visible] = useState(false);
@@ -604,6 +414,22 @@ function GridCell({ dayCell, positions, isOpen, onToggle, onSelect, onSetLeave, 
   const half2Ref = useRef(null);
   const tooltip1TimerRef = useRef(null);
   const tooltip2TimerRef = useRef(null);
+  const justPickedRef = useRef(null); // position chosen here a moment ago, not on screen yet
+
+  const pickPosition = (positionId, slot, action) => {
+    justPickedRef.current = action === 'add' ? positionId : null;
+    onSelect(positionId, slot, action);
+  };
+
+  // Only a position picked in this cell moves; loading or changing month does not
+  useLayoutEffect(() => {
+    const pickedId = justPickedRef.current;
+    if (!pickedId) return;
+    justPickedRef.current = null;
+    const pills = triggerRef.current?.querySelectorAll('[data-position-id]') || [];
+    const pill = [...pills].find(el => el.dataset.positionId === pickedId);
+    if (pill) slideIntoSlot(pill);
+  }, [dayCell]);
 
   const position = inMonth ? (dayCell?.position || null) : null;
   const position2 = inMonth ? (dayCell?.position2 || null) : null;
@@ -674,24 +500,19 @@ function GridCell({ dayCell, positions, isOpen, onToggle, onSelect, onSetLeave, 
     ...(isAddOnTab ? addOnIds : []),
   ].filter(Boolean).join(',');
 
-  // Archived positions are hidden, unless already set on this day (so they can still be seen and removed)
+  // Archived positions and other TAs' positions are hidden, unless already set on this day (so they can still be seen and removed)
   const availablePositions = useMemo(() => {
     if (!isOpen) return [];
     const used = new Set(usedElsewhereKey.split(','));
     const selected = new Set(selectedKey.split(','));
     return positions.filter(p =>
-      !used.has(p._id) && (!ARCHIVE_STATUSES.includes(p.status) || selected.has(p._id))
+      !used.has(p._id) && (selected.has(p._id) || (!ARCHIVE_STATUSES.includes(p.status) && isUnderTA(p, ta._id)))
     );
-  }, [isOpen, positions, usedElsewhereKey, selectedKey]);
+  }, [isOpen, positions, ta._id, usedElsewhereKey, selectedKey]);
 
   const sorted = useMemo(() => {
     if (!isOpen) return [];
-    const term = searchTerm.trim().toLowerCase();
-    const filtered = availablePositions.filter(p =>
-      p.position?.toLowerCase().includes(term) ||
-      p.client?.clientName?.toLowerCase().includes(term) ||
-      p.jobOrderId?.toLowerCase().includes(term)
-    );
+    const filtered = searchList(availablePositions, searchTerm, positionText).items;
     return filtered.slice().sort((a, b) => {
       const clientA = (a.client?.clientName || '').toLowerCase();
       const clientB = (b.client?.clientName || '').toLowerCase();
@@ -713,20 +534,15 @@ function GridCell({ dayCell, positions, isOpen, onToggle, onSelect, onSetLeave, 
     return (
       <button
         type="button"
-        className={`cell-popover-option${selected ? ' cell-popover-option--selected' : ''}`}
+        className={`cell-popover-option cpo-row${selected ? ' cell-popover-option--selected' : ''}`}
+        title={`${p.client?.clientName || ''} ${p.position}`}
         key={p._id}
         disabled={isAddOnTab && addOnLimitReached && !selected}
-        onClick={() => onSelect(p._id, activeSlot, isAddOnTab && selected ? 'remove' : 'add')}
+        onClick={() => pickPosition(p._id, activeSlot, isAddOnTab && selected ? 'remove' : 'add')}
       >
-        <span className="cpo-check">{selected && <CheckIcon />}</span>
-        <span className="cpo-text cpo-text--position-item">
-          <span className="cpo-top-row">
-            <span className={`cpo-level cpo-level--${p.pLevel}`}>{p.pLevel}</span>
-            <span className="cpo-sep" aria-hidden="true">|</span>
-            <span className="cpo-client">{p.client?.clientName || '—'}</span>
-          </span>
-          <span className="cpo-position">{p.position}</span>
-        </span>
+        <span className={`cpo-level cpo-level--${p.pLevel}`}>{p.pLevel}</span>
+        <span className="cpo-line"><b>{p.client?.clientName || '—'}</b> {p.position}</span>
+        {selected && <span className="cpo-check"><CheckIcon /></span>}
       </button>
     );
   };
@@ -775,6 +591,7 @@ function GridCell({ dayCell, positions, isOpen, onToggle, onSelect, onSetLeave, 
           <div className="grid-pill-split">
             <button
               ref={half1Ref}
+              data-position-id={position._id}
               className="grid-pill"
               style={roleChipStyle(position.position)}
               onClick={onToggle}
@@ -788,13 +605,11 @@ function GridCell({ dayCell, positions, isOpen, onToggle, onSelect, onSetLeave, 
             <PackageTooltip
               anchorRef={half1Ref}
               visible={tooltip1Visible && !isOpen}
-              salary={position.salary}
-              packageRange={position.packageRange}
-              clientName={position.client?.clientName}
-              positionTitle={position.position}
+              position={position}
             />
             <button
               ref={half2Ref}
+              data-position-id={position2._id}
               className="grid-pill"
               style={roleChipStyle(position2.position)}
               onClick={onToggle}
@@ -808,16 +623,14 @@ function GridCell({ dayCell, positions, isOpen, onToggle, onSelect, onSetLeave, 
             <PackageTooltip
               anchorRef={half2Ref}
               visible={tooltip2Visible && !isOpen}
-              salary={position2.salary}
-              packageRange={position2.packageRange}
-              clientName={position2.client?.clientName}
-              positionTitle={position2.position}
+              position={position2}
             />
           </div>
         ) : showMain && position ? (
           <>
             <button
               ref={half1Ref}
+              data-position-id={position._id}
               className="grid-pill"
               style={roleChipStyle(position.position)}
               onClick={onToggle}
@@ -832,10 +645,7 @@ function GridCell({ dayCell, positions, isOpen, onToggle, onSelect, onSetLeave, 
             <PackageTooltip
               anchorRef={half1Ref}
               visible={tooltip1Visible && !isOpen}
-              salary={position.salary}
-              packageRange={position.packageRange}
-              clientName={position.client?.clientName}
-              positionTitle={position.position}
+              position={position}
             />
           </>
         ) : visibleAddOns.length === 0 ? (
@@ -901,23 +711,24 @@ function GridCell({ dayCell, positions, isOpen, onToggle, onSelect, onSetLeave, 
             )}
             <button
               type="button"
-              className={`cell-popover-option cell-popover-option--none${noneSelected ? ' cell-popover-option--selected' : ''}`}
+              className={`cell-popover-option cpo-row cell-popover-option--none${noneSelected ? ' cell-popover-option--selected' : ''}`}
               onClick={() => onSelect(null, activeSlot, 'clear')}
             >
-              <span className="cpo-check">{noneSelected && <CheckIcon />}</span>
-              <span className="cpo-text cpo-text--muted">— None —</span>
+              <span className="cpo-line cpo-text--muted">None</span>
+              {noneSelected && <span className="cpo-check"><CheckIcon /></span>}
             </button>
             {recentOptions.length > 0 && (
               <>
                 <div className="popover-group-label">Recently worked on at 100%</div>
                 {recentOptions.map(renderOption)}
-                {otherOptions.length > 0 && <div className="popover-group-label">Other positions</div>}
               </>
             )}
+            {recentOptions.length > 0 && otherOptions.length > 0 && <div className="popover-group-label">Other positions</div>}
             {otherOptions.map(renderOption)}
             {sorted.length === 0 && (
-              <div className="popover-empty">No positions available</div>
+              <div className="popover-empty">{searchTerm ? `No match under ${ta.name}` : `Nothing more under ${ta.name}`}</div>
             )}
+            <div className="popover-hint">Only positions under {ta.name}. For another one, add {ta.name} to it in Positions first.</div>
             <div className="popover-divider" />
             <button type="button" className="cell-popover-option cell-popover-option--simple" onClick={() => onSetLeave('leave')}>
               <span className="cpo-text">Mark as Leave</span>
@@ -947,6 +758,7 @@ function TACard({
   workView,
   onWorkViewChange,
   workloadCount,
+  onHide,
   onMoveUp,
   onMoveDown,
   isFirst,
@@ -1051,6 +863,7 @@ function TACard({
         <span className="ta-workload-badge" title="Currently assigned open positions">
           {workloadCount} active
         </span>
+        <button type="button" className="icon-btn ta-hide" title="Hide this table for this month" aria-label={`Hide the table of ${ta.name}`} onClick={onHide}><EyeOff size={17} /></button>
       </header>
       <div className="ta-grid-scroll">
         <div className="ta-grid" style={{ gridTemplateColumns: `62px repeat(${displayWeeks.length}, minmax(165px, 1fr))` }}>
@@ -1087,8 +900,10 @@ function TACard({
                   <div
                     key={cellKey}
                     className={`ta-grid-cell ${isCurrentWeek ? 'ta-grid-cell--active' : ''} ${!inMonth ? 'ta-grid-cell--out-of-month' : ''}`}
+                    data-drop-day={inMonth && !dayCell?.leave?.type ? cellKey : undefined}
                   >
                     <GridCell
+                      ta={ta}
                       dayCell={dayCell}
                       positions={positions}
                       isOpen={inMonth && openCellKey === cellKey}
@@ -1117,388 +932,6 @@ function TACard({
 }
 
 
-// ---- 4-Panel Action Board (Phase 3) ----
-
-const ACTION_FILTER_OPTIONS = [
-  { key: 'followUp', label: 'Follow Up', pillClass: 'ab-filter-pill--followUp' },
-  { key: 'addOn', label: 'Add-On', pillClass: 'ab-filter-pill--addOn' },
-  { key: 'backup', label: 'Backup', pillClass: 'ab-filter-pill--backup' },
-  { key: 'reAssign', label: 'Re-assign', pillClass: 'ab-filter-pill--reAssign' },
-  { key: 'goingGood', label: 'Going Good', pillClass: 'ab-filter-pill--goingGood' },
-];
-
-function isActionableFlag(key, flag) {
-  if (!flag) return false;
-  if (key === 'reAssign') return flag.label === 'Reassign';
-  return true;
-}
-
-function getPositionPriorityScore(pos) {
-  let score = 0;
-  if (pos.flags?.followUp) score = Math.max(score, 100);
-  if (pos.flags?.addOn) score = Math.max(score, 100);
-  if (pos.flags?.backup) score = Math.max(score, 70);
-  if (pos.flags?.reAssign && pos.flags.reAssign.label === 'Reassign') score = Math.max(score, 50);
-  if (pos.flags?.goingGood) score = Math.max(score, 30);
-  return score;
-}
-
-function sortPositionsByPriority(positionsList) {
-  return [...positionsList].sort((a, b) => {
-    const scoreDiff = getPositionPriorityScore(b) - getPositionPriorityScore(a);
-    if (scoreDiff !== 0) return scoreDiff;
-    return (a.jobOrderId || '').localeCompare(b.jobOrderId || '');
-  });
-}
-
-function matchesFilters(pos, selectedFilterKeys) {
-  if (!selectedFilterKeys || selectedFilterKeys.size === 0) return true;
-  for (const key of selectedFilterKeys) {
-    if (isActionableFlag(key, pos.flags?.[key])) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function isOnPosition(position, taId) {
-  return (
-    position.assignee?._id === taId ||
-    position.assignee === taId ||
-    (position.parallelAssignees || []).some(pa => pa._id === taId || pa === taId)
-  );
-}
-
-function ActionPositionCard({
-  position,
-  onCardClick,
-  onCardDoubleClick,
-  onEditButtonClick,
-  onCardKeyDown,
-}) {
-  const cardRef = useRef(null);
-  const flags = position.flags || {};
-  const activeFlagKeys = ['followUp', 'addOn', 'backup', 'reAssign', 'goingGood'].filter(k =>
-    isActionableFlag(k, flags[k])
-  );
-
-  return (
-    <div
-      ref={cardRef}
-      className="ab-card"
-      tabIndex={0}
-      role="button"
-      aria-label={`Position ${position.jobOrderId} ${position.position}`}
-      onClick={(e) => onCardClick?.(e, position)}
-      onDoubleClick={(e) => onCardDoubleClick?.(e, position, cardRef.current)}
-      onKeyDown={(e) => onCardKeyDown?.(e, position)}
-    >
-      <div className="ab-card-top">
-        <div className="ab-card-meta">
-          <span className={`cpo-level cpo-level--${position.pLevel} ab-card-plevel`}>
-            {position.pLevel}
-          </span>
-          <span className="ab-card-jobid">
-            {position.jobOrderId}
-            {(position.isReactivated || position.status === 'Reactivated') && (
-              <span className="reactivated-tag" title="Reactivated Requirement">↻</span>
-            )}
-          </span>
-        </div>
-        <div className="ab-card-top-right">
-          <span className="ab-card-status">{position.status}</span>
-          <button
-            type="button"
-            className="ab-card-edit-btn"
-            title="Quick edit TA and flags"
-            aria-label={`Quick edit ${position.jobOrderId} ${position.position}`}
-            onClick={(e) => onEditButtonClick?.(e, position, cardRef.current)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.stopPropagation();
-              }
-            }}
-          >
-            <Pencil size={12} />
-          </button>
-        </div>
-      </div>
-
-      <h4 className="ab-card-title">{position.position}</h4>
-      <p className="ab-card-client">{position.client?.clientName || '—'}</p>
-
-      {activeFlagKeys.length > 0 && (
-        <div className="ab-card-flags">
-          {activeFlagKeys.map(k => (
-            <span key={k} className={`ab-flag-pill ab-flag-pill--${k}`}>
-              {flags[k].label}
-              {flags[k].manual && <span className="ab-flag-manual-dot" title="Manually set" />}
-            </span>
-          ))}
-        </div>
-      )}
-
-      <div className="ab-card-footer">
-        <span>CVs: {position.cvCount ?? 0} · Ext: {position.extShortlistCount ?? 0}</span>
-        {position.salary?.min ? (
-          <span>{formatSalary(position.salary)}</span>
-        ) : position.packageRange ? (
-          <span>{position.packageRange}</span>
-        ) : null}
-      </div>
-    </div>
-  );
-}
-
-function TAPanel({
-  ta,
-  positions = [],
-  isUnassigned = false,
-  onCardClick,
-  onCardDoubleClick,
-  onEditButtonClick,
-  onCardKeyDown,
-}) {
-  const [selectedFilterKeys, setSelectedFilterKeys] = useState(new Set());
-
-  const handleToggleFilter = (key) => {
-    setSelectedFilterKeys(prev => {
-      const next = new Set(prev);
-      if (next.has(key)) {
-        next.delete(key);
-      } else {
-        next.add(key);
-      }
-      return next;
-    });
-  };
-
-  const handleClearFilters = () => {
-    setSelectedFilterKeys(new Set());
-  };
-
-  const filteredPositions = useMemo(() => {
-    const matched = positions.filter(p => matchesFilters(p, selectedFilterKeys));
-    return sortPositionsByPriority(matched);
-  }, [positions, selectedFilterKeys]);
-
-  const isAllActive = selectedFilterKeys.size === 0;
-
-  return (
-    <div className={`ab-ta-panel ${isUnassigned ? 'ab-ta-panel--unassigned' : ''}`}>
-      <div className="ab-panel-header">
-        <div className="ab-panel-title-row">
-          <h3 className="ab-panel-title">{ta.name}</h3>
-          <span className="ab-panel-count">
-            {filteredPositions.length}
-            {filteredPositions.length !== positions.length && ` / ${positions.length}`}
-          </span>
-        </div>
-
-        <div className="ab-panel-filters" role="toolbar" aria-label={`Filter ${ta.name} roles`}>
-          <button
-            type="button"
-            className={`ab-filter-pill ${isAllActive ? 'ab-filter-pill--active' : ''}`}
-            onClick={handleClearFilters}
-            aria-pressed={isAllActive}
-          >
-            All active
-          </button>
-          {ACTION_FILTER_OPTIONS.map(({ key, label, pillClass }) => {
-            const isSelected = selectedFilterKeys.has(key);
-            return (
-              <button
-                key={key}
-                type="button"
-                className={`ab-filter-pill ${isSelected ? `ab-filter-pill--active ${pillClass}` : ''}`}
-                onClick={() => handleToggleFilter(key)}
-                aria-pressed={isSelected}
-              >
-                {label}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      <div className="ab-cards-stack">
-        {filteredPositions.length === 0 ? (
-          <div className="ab-cards-empty">
-            {positions.length === 0 ? 'No active positions assigned' : 'No positions match selected filters'}
-          </div>
-        ) : (
-          filteredPositions.map(pos => (
-            <ActionPositionCard
-              key={pos._id}
-              position={pos}
-              onCardClick={onCardClick}
-              onCardDoubleClick={onCardDoubleClick}
-              onEditButtonClick={onEditButtonClick}
-              onCardKeyDown={onCardKeyDown}
-            />
-          ))
-        )}
-      </div>
-    </div>
-  );
-}
-
-function ActionBoard({
-  positions = [],
-  tas = [],
-  allTAs = [],
-  onOpenPositionModal,
-  onUpdatePosition,
-  // eslint-disable-next-line no-unused-vars
-  onToggleFlag,
-  // eslint-disable-next-line no-unused-vars
-  onReassign,
-}) {
-  const [editTarget, setEditTarget] = useState(null);
-  const clickTimeoutRef = useRef(null);
-
-  // Clear pending click timeout on unmount
-  useEffect(() => {
-    return () => {
-      if (clickTimeoutRef.current) {
-        clearTimeout(clickTimeoutRef.current);
-        clickTimeoutRef.current = null;
-      }
-    };
-  }, []);
-
-  const handleCardClick = useCallback((e, position) => {
-    // If double-click in progress (detail > 1), abort single-click timeout
-    if (e.detail > 1) {
-      if (clickTimeoutRef.current) {
-        clearTimeout(clickTimeoutRef.current);
-        clickTimeoutRef.current = null;
-      }
-      return;
-    }
-
-    if (clickTimeoutRef.current) {
-      clearTimeout(clickTimeoutRef.current);
-    }
-
-    clickTimeoutRef.current = setTimeout(() => {
-      clickTimeoutRef.current = null;
-      setEditTarget(null);
-      if (onOpenPositionModal) {
-        onOpenPositionModal(position);
-      }
-    }, 230);
-  }, [onOpenPositionModal]);
-
-  const handleCardDoubleClick = useCallback((e, position, cardEl) => {
-    if (clickTimeoutRef.current) {
-      clearTimeout(clickTimeoutRef.current);
-      clickTimeoutRef.current = null;
-    }
-    setEditTarget({ position, anchorEl: cardEl || e.currentTarget });
-  }, []);
-
-  const handleEditButtonClick = useCallback((e, position, cardEl) => {
-    e.stopPropagation();
-    if (clickTimeoutRef.current) {
-      clearTimeout(clickTimeoutRef.current);
-      clickTimeoutRef.current = null;
-    }
-    setEditTarget(prev => {
-      if (prev?.position?._id === position._id) {
-        return null;
-      }
-      return { position, anchorEl: cardEl || e.currentTarget };
-    });
-  }, []);
-
-  const handleCardKeyDown = useCallback((e, position) => {
-    // Only trigger if the card itself received the key event, not child buttons
-    if (e.target !== e.currentTarget) return;
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      if (clickTimeoutRef.current) {
-        clearTimeout(clickTimeoutRef.current);
-        clickTimeoutRef.current = null;
-      }
-      setEditTarget(null);
-      if (onOpenPositionModal) {
-        onOpenPositionModal(position);
-      }
-    }
-  }, [onOpenPositionModal]);
-
-  const activePositions = useMemo(() => {
-    return positions.filter(p => !ARCHIVE_STATUSES.includes(p.status));
-  }, [positions]);
-
-  const activeTaIds = useMemo(() => new Set(tas.map(t => String(t._id))), [tas]);
-
-  const unassignedPositions = useMemo(() => {
-    return activePositions.filter(p => {
-      if (!p.assignee) return true;
-      const id = String(p.assignee?._id || p.assignee);
-      if (p.assignee?.status === 'Left') return true;
-      return !activeTaIds.has(id);
-    });
-  }, [activePositions, activeTaIds]);
-
-  const currentEditPosition = useMemo(() => {
-    if (!editTarget?.position?._id) return null;
-    return positions.find(p => p._id === editTarget.position._id) || editTarget.position;
-  }, [positions, editTarget]);
-
-  return (
-    <div className="action-board-wrap">
-      <div className="ab-panels-container">
-        {tas.map(ta => {
-          const taPositions = activePositions.filter(p => isOnPosition(p, ta._id));
-          return (
-            <TAPanel
-              key={ta._id}
-              ta={ta}
-              positions={taPositions}
-              onCardClick={handleCardClick}
-              onCardDoubleClick={handleCardDoubleClick}
-              onEditButtonClick={handleEditButtonClick}
-              onCardKeyDown={handleCardKeyDown}
-            />
-          );
-        })}
-      </div>
-
-      {unassignedPositions.length > 0 && (
-        <div className="ab-unassigned-section">
-          <TAPanel
-            key="unassigned"
-            ta={{ _id: 'unassigned', name: 'Unassigned / Needs Reassignment' }}
-            positions={unassignedPositions}
-            isUnassigned
-            onCardClick={handleCardClick}
-            onCardDoubleClick={handleCardDoubleClick}
-            onEditButtonClick={handleEditButtonClick}
-            onCardKeyDown={handleCardKeyDown}
-          />
-        </div>
-      )}
-
-      {editTarget && currentEditPosition && (
-        <CompactEditPopover
-          position={currentEditPosition}
-          anchorRef={editTarget.anchorEl}
-          isOpen={Boolean(editTarget)}
-          onClose={() => setEditTarget(null)}
-          tas={allTAs.length > 0 ? allTAs : tas}
-          onPositionUpdated={(updated) => {
-            if (onUpdatePosition) onUpdatePosition(updated);
-            setEditTarget(prev => prev ? { ...prev, position: updated } : null);
-          }}
-        />
-      )}
-    </div>
-  );
-}
-
 // ---- MAIN TABoard COMPONENT ----
 function TABoard() {
   const navigate = useNavigate();
@@ -1509,10 +942,14 @@ function TABoard() {
   const [activeView, setActiveView] = useState('grid');
   const [selectedMonthIdx, setSelectedMonthIdx] = useState(CURRENT_MONTH_IDX);
   const [openCellKey, setOpenCellKey] = useState(null);
-  const [poolModalPosition, setPoolModalPosition] = useState(null);
-  const [carriedForward, setCarriedForward] = useState(0);
+  const [openPosition, setOpenPosition] = useState(null);
   const [leaveModalOpen, setLeaveModalOpen] = useState(false);
   const [workView, setWorkView] = useState('both'); // shared by every TA card
+  const [listOpen, setListOpen] = useState(() => sessionStorage.getItem('ta-board-list') === 'open');
+  const showList = (open) => {
+    setListOpen(open);
+    sessionStorage.setItem('ta-board-list', open ? 'open' : '');
+  };
 
   const selectedMonth = MONTH_OPTIONS[selectedMonthIdx];
   const displayWeeks = getMonthWeeks(selectedMonth.year, selectedMonth.monthIndex);
@@ -1532,16 +969,6 @@ function TABoard() {
   });
 
   const {
-    data: snapshots = [],
-    isLoading: snapshotsLoading,
-    error: snapshotsError,
-  } = useQuery({
-    queryKey: ['archiveSnapshots'],
-    queryFn: () => getArchiveSnapshots().then(res => res.data),
-    staleTime: 10 * 60 * 1000,
-  });
-
-  const {
     data: tas = [],
     isLoading: tasLoading,
     error: tasError,
@@ -1550,6 +977,13 @@ function TABoard() {
     queryFn: () => getActiveTAs().then(res => res.data),
     staleTime: 2 * 60 * 1000,
   });
+
+  const { data: progressList = [] } = useQuery({
+    queryKey: ['positions', 'progress'],
+    queryFn: getPositionProgress,
+    refetchOnMount: 'always',
+  });
+  const progress = useMemo(() => new Map(progressList.map(p => [p.position, p])), [progressList]);
 
   const batchStart = displayWeeks.length > 0 ? displayWeeks[0].weekStart : null;
   const batchEnd = displayWeeks.length > 0 ? displayWeeks[displayWeeks.length - 1].weekEnd : null;
@@ -1573,55 +1007,14 @@ function TABoard() {
     return map;
   }, [batchGrids]);
 
-  // Carried Forward
-  useQuery({
-    queryKey: ['carriedForward', selectedMonthIdx, snapshots, positions],
-    queryFn: async () => {
-      if (!snapshots.length || !positions.length) return 0;
-      const selectedStart = new Date(displayWeeks[0].weekStart);
-      const prev = snapshots
-        .filter(s => new Date(s.weekStart) < selectedStart)
-        .sort((a, b) => new Date(b.weekStart) - new Date(a.weekStart))[0];
-      if (!prev) return 0;
-      const res = await getArchiveSnapshot(prev._id);
-      const openIds = new Set(
-        positions.filter(p => !['Placed', 'Lost'].includes(p.status)).map(p => String(p._id))
-      );
-      const count = res.data.snapshot.filter(
-        item =>
-          !['Placed', 'Lost'].includes(item.status) &&
-          item.positionId &&
-          openIds.has(String(item.positionId))
-      ).length;
-      return count;
-    },
-    enabled: !!snapshots.length && !!positions.length && displayWeeks.length > 0,
-    onSuccess: data => setCarriedForward(data),
-  });
-
   // ---- Mutations ----
   const updateCellMutation = useMutation({
-    mutationFn: ({ taId, weekStart, day, positionId, slot, leaveType, addOnAction }) =>
+    mutationFn: ({ taId, weekStart, day, positionId, slot, leaveType, addOnAction, undo }) =>
       slot === 'addOn'
-        ? updateWeeklyAllocationAddOns(taId, weekStart, { day, positionId, addOnAction })
-        : updateWeeklyAllocationCell(taId, weekStart, { day, positionId, slot, leaveType }),
+        ? updateWeeklyAllocationAddOns(taId, weekStart, { day, positionId, addOnAction, undo })
+        : updateWeeklyAllocationCell(taId, weekStart, { day, positionId, slot, leaveType, undo }),
     onSuccess: () => {
       queryClient.invalidateQueries(['weeklyAllocations', selectedMonthIdx]);
-    },
-  });
-
-  const toggleFlagMutation = useMutation({
-    mutationFn: ({ positionId, flagKey, mode }) => setFlagOverride(positionId, flagKey, mode),
-    onSuccess: () => {
-      queryClient.invalidateQueries(['positions']);
-    },
-  });
-
-  const reassignMutation = useMutation({
-    mutationFn: ({ positionId, newTaId }) =>
-      assignPosition(positionId, newTaId, 'Reassigned from Action Board'),
-    onSuccess: () => {
-      queryClient.invalidateQueries(['positions']);
     },
   });
 
@@ -1642,12 +1035,12 @@ function TABoard() {
     const acc = {};
     tas.forEach(ta => {
       const primary = positions.filter(
-        p => p.assignee?._id === ta._id && !['Placed', 'Lost'].includes(p.status)
+        p => p.assignee?._id === ta._id && !ARCHIVE_STATUSES.includes(p.status)
       ).length;
       const parallel = positions.filter(
         p =>
           p.parallelAssignees?.some(pa => pa._id === ta._id) &&
-          !['Placed', 'Lost'].includes(p.status)
+          !ARCHIVE_STATUSES.includes(p.status)
       ).length;
       acc[ta._id] = primary + parallel;
     });
@@ -1665,8 +1058,18 @@ function TABoard() {
   );
 
   // ---- Handlers ----
+  // Puts one day back as it was. The server saves one slot at a time, so this can take a few steps.
+  const offerCellUndo = (text, taId, weekStart, day, steps) => offerUndo(text, async () => {
+    try {
+      for (const step of steps) await updateCellMutation.mutateAsync({ taId, weekStart, day, undo: true, ...step });
+    } finally {
+      queryClient.invalidateQueries({ queryKey: ['weeklyAllocations'] });
+    }
+  });
+
   const handleCellSelect = async (taId, weekStart, day, newPositionId, slot = 1, addOnAction) => {
     const newPosObj = newPositionId ? byId[newPositionId] : null;
+    const before = getCell(taId, weekStart, day) || {};
 
     // Drop any in-flight refetch so its older data cannot overwrite this edit
     queryClient.cancelQueries({ queryKey: ['weeklyAllocations', selectedMonthIdx] });
@@ -1727,6 +1130,19 @@ function TABoard() {
         slot,
         addOnAction: slot === 'addOn' ? addOnAction : undefined,
       });
+      const addOnStep = (positionId, action) => ({ positionId, slot: 'addOn', addOnAction: action });
+      const steps = {
+        add: () => [addOnStep(newPositionId, 'remove')],
+        remove: () => [addOnStep(newPositionId, 'add')],
+        clear: () => (before.addOns || []).map(p => addOnStep(p._id, 'add')),
+      };
+      const slotStep = (number) => ({ positionId: (number === 2 ? before.position2 : before.position)?._id || null, slot: number });
+      const undoSteps = slot === 'addOn'
+        ? steps[addOnAction || 'add']()
+        // Clearing position 1 moved position 2 up, so both go back
+        : slot === 1 && before.position2 ? [slotStep(1), slotStep(2)] : [slotStep(slot)];
+      const removed = slot === 'addOn' ? (addOnAction || 'add') !== 'add' : !newPositionId;
+      if (undoSteps.length) offerCellUndo(removed ? 'Removed from the board' : 'Board saved', taId, weekStart, day, undoSteps);
     } catch (err) {
       queryClient.invalidateQueries(['weeklyAllocations']);
       alert(
@@ -1738,7 +1154,25 @@ function TABoard() {
     }
   };
 
+  // A position dropped on a day takes the first free place: position 1, position 2, then add-on
+  const handleDropPosition = ({ _id: positionId }, cellKey) => {
+    const [taId, weekStart, day] = cellKey.split('|');
+    const cell = getCell(taId, weekStart, day) || {};
+    const addOns = cell.addOns || [];
+    if (!byId[positionId] || [cell.position, cell.position2, ...addOns].some(p => p?._id === positionId)) return;
+    if (!isUnderTA(byId[positionId], taId)) {
+      const name = tas.find(ta => String(ta._id) === taId)?.name || 'this TA';
+      alert(`${byId[positionId].position} is not under ${name}. Add ${name} to it in Positions first.`);
+      return;
+    }
+    if (workView !== 'addOn' && !cell.position) handleCellSelect(taId, weekStart, day, positionId, 1);
+    else if (workView !== 'addOn' && !cell.position2) handleCellSelect(taId, weekStart, day, positionId, 2);
+    else if (addOns.length < MAX_ADD_ONS_PER_DAY) handleCellSelect(taId, weekStart, day, positionId, 'addOn', 'add');
+    else alert('This day is full. Take something out first.');
+  };
+
   const handleCellSetLeave = async (taId, weekStart, day, leaveType) => {
+    const before = getCell(taId, weekStart, day) || {};
     // Optimistic update
     queryClient.setQueriesData({ queryKey: ['weeklyAllocations', selectedMonthIdx] }, old => {
       if (!old) return old;
@@ -1768,18 +1202,20 @@ function TABoard() {
     setOpenCellKey(null);
     try {
       await updateCellMutation.mutateAsync({ taId, weekStart, day, leaveType });
+      if (leaveType) {
+        // Marking leave empties the day, so Undo also puts its positions back
+        const slots = [[before.position, 1], [before.position2, 2], ...(before.addOns || []).map(p => [p, 'addOn'])];
+        offerCellUndo(leaveType === 'holiday' ? 'Marked as holiday' : 'Marked as leave', taId, weekStart, day, [
+          { leaveType: before.leave?.type || null },
+          ...slots.filter(([p]) => p).map(([p, slot]) => ({ positionId: p._id, slot, addOnAction: slot === 'addOn' ? 'add' : undefined })),
+        ]);
+      } else if (before.leave) {
+        offerCellUndo('Leave removed', taId, weekStart, day, [{ leaveType: before.leave.type }]);
+      }
     } catch (err) {
       queryClient.invalidateQueries(['weeklyAllocations']);
       alert(err.response?.data?.error || 'Failed to update leave');
     }
-  };
-
-  const handleToggleFlag = (positionId, flagKey, mode) => {
-    toggleFlagMutation.mutate({ positionId, flagKey, mode });
-  };
-
-  const handleReassign = (positionId, newTaId) => {
-    reassignMutation.mutate({ positionId, newTaId });
   };
 
   const handleSaveLeave = (payload) => {
@@ -1804,6 +1240,30 @@ function TABoard() {
       displayWeeks.map(w => gridsByWeek[w.weekStart]).find(g => g && g.length > 0) || [];
     return source.map(row => row.ta);
   }, [displayWeeks, gridsByWeek]);
+
+  // TAs without any work in this month, or hidden by hand, are only a name below the others. A month that has just
+  // started is still empty, so there everyone with an open position stays.
+  const monthKey = `${selectedMonth.year}-${String(selectedMonth.monthIndex + 1).padStart(2, '0')}`;
+  const monthIsFilled = TODAY_ISO >= `${monthKey}-08`;
+  // What the person chose by hand: { 'month|ta': 'shown' | 'hidden' }. It is remembered on this computer.
+  const [tableChoices, setTableChoices] = useState(readTableChoices);
+  const chooseTable = (ta, choice) => {
+    const next = { ...tableChoices, [`${monthKey}|${ta._id}`]: choice };
+    setTableChoices(next);
+    try { localStorage.setItem(TABLE_CHOICES_KEY, JSON.stringify(next)); } catch { /* only not remembered */ }
+  };
+  const isWorking = (ta) => displayWeeks.some(w => CARD_DAYS.some(day => {
+    if (!isDateInSelectedMonth(getDayUTCDate(w.weekStart, day), selectedMonth.year, selectedMonth.monthIndex)) return false;
+    const cell = getCell(ta._id, w.weekStart, day);
+    return Boolean(cell && (cell.position || cell.position2 || cell.addOns?.length));
+  }));
+  const isShown = (ta) => {
+    const choice = tableChoices[`${monthKey}|${ta._id}`];
+    if (choice) return choice === 'shown';
+    return isWorking(ta) || (!monthIsFilled && workloadByTA[ta._id] > 0);
+  };
+  const shownTas = taList.filter(ta => isShown(ta) || openCellKey?.startsWith(`${ta._id}|`));
+  const restingTas = taList.filter(ta => !shownTas.includes(ta));
 
   // Drag and drop state for reordering
   const [draggedTaId, setDraggedTaId] = useState(null);
@@ -1955,9 +1415,11 @@ function TABoard() {
     }
   };
 
-  const handleMoveTA = async (index, direction) => {
-    const targetIndex = index + direction;
-    if (targetIndex < 0 || targetIndex >= taList.length) return;
+  const handleMoveTA = async (shownIndex, direction) => {
+    const neighbour = shownTas[shownIndex + direction];
+    if (!neighbour) return;
+    const index = taList.indexOf(shownTas[shownIndex]);
+    const targetIndex = taList.indexOf(neighbour);
 
     const reordered = [...taList];
     const [moved] = reordered.splice(index, 1);
@@ -2140,21 +1602,22 @@ function TABoard() {
   }, [touchDraggingTaId, updateAutoScrollSpeed, stopAutoScroll, taList]);
 
   // ---- Loading / error ----
-  const loading = positionsLoading || snapshotsLoading || tasLoading;
-  const error = positionsError || snapshotsError || tasError || gridError;
+  const loading = positionsLoading || tasLoading;
+  const error = positionsError || tasError || gridError;
 
-  if (loading) return <div className="taboard-loading">Loading TA Board...</div>;
+  if (loading) return <Skeleton page tiles={5} rows={10} />;
   if (error) return <div className="taboard-error">Error: {error.message}</div>;
 
   // ---- Stats ----
-  const openPositions = positions.filter(p => !['Placed', 'Lost'].includes(p.status));
+  const openPositions = positions.filter(p => !ARCHIVE_STATUSES.includes(p.status));
   const active = positions.filter(p => p.status === 'A&P').length;
   const yetToActivate = positions.filter(p => p.status === 'Yet to Activate').length;
   const fence = positions.filter(p => p.status === 'Fence').length;
-  const reassign = positions.filter(p => p.flags?.reAssign?.label === 'Reassign').length;
+  const reassign = openPositions.filter(p => p.flags?.reAssign?.label === 'Reassign').length;
 
   // ---- Render ----
   return (
+    <ProgressContext.Provider value={progress}>
     <div
       ref={boardPageRef}
       className="taboard-page"
@@ -2167,80 +1630,37 @@ function TABoard() {
     >
       <div className="taboard-header">
         <h1>TA Board</h1>
+        <div className="board-views">
+          <button
+            className={activeView === 'grid' ? 'toggle-btn toggle-btn-active has-pill' : 'toggle-btn'}
+            onClick={() => setActiveView('grid')}
+          >
+            {activeView === 'grid' && <TabPill group="board" />}
+            Weekly grid
+          </button>
+          <button
+            className={activeView === 'ranking' ? 'toggle-btn toggle-btn-active has-pill' : 'toggle-btn'}
+            onClick={() => setActiveView('ranking')}
+          >
+            {activeView === 'ranking' && <TabPill group="board" />}
+            Ranking
+          </button>
+        </div>
         <div className="taboard-controls">
-          <div className="view-toggle">
-            <button
-              className={activeView === 'grid' ? 'toggle-btn toggle-btn-active' : 'toggle-btn'}
-              onClick={() => setActiveView('grid')}
-            >
-              Weekly grid
-            </button>
-            <button
-              className={activeView === 'action' ? 'toggle-btn toggle-btn-active' : 'toggle-btn'}
-              onClick={() => setActiveView('action')}
-            >
-              Action board
-            </button>
-          </div>
+          {activeView === 'grid' && (
+            <MonthPicker
+              months={MONTH_OPTIONS}
+              value={selectedMonthIdx}
+              current={CURRENT_MONTH_IDX}
+              onChange={(index) => { setOpenCellKey(null); setSelectedMonthIdx(index); }}
+            />
+          )}
+          <button id="show-positions" type="button" className="toggle-btn" aria-pressed={listOpen} onClick={() => showList(!listOpen)}>
+            {listOpen ? 'Hide positions' : 'Show positions'}
+          </button>
           <button className="toggle-btn" onClick={() => setLeaveModalOpen(true)}>
             Mark Leave / Holiday
           </button>
-          {activeView === 'grid' && (
-            <div className="month-nav-group">
-              <button
-                type="button"
-                className="toggle-btn month-nav-btn"
-                disabled={selectedMonthIdx <= 0}
-                onClick={() => {
-                  setOpenCellKey(null);
-                  setSelectedMonthIdx(i => Math.max(0, i - 1));
-                }}
-                title="Previous month"
-                aria-label="Previous month"
-              >
-                ‹
-              </button>
-              <select
-                className="week-select"
-                value={selectedMonthIdx}
-                onChange={e => {
-                  setOpenCellKey(null);
-                  setSelectedMonthIdx(Number(e.target.value));
-                }}
-              >
-                {MONTH_OPTIONS.map((m, i) => (
-                  <option key={`${m.year}-${m.monthIndex}`} value={i}>
-                    {m.label}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                className="toggle-btn month-nav-btn"
-                disabled={selectedMonthIdx >= MONTH_OPTIONS.length - 1}
-                onClick={() => {
-                  setOpenCellKey(null);
-                  setSelectedMonthIdx(i => Math.min(MONTH_OPTIONS.length - 1, i + 1));
-                }}
-                title="Next month"
-                aria-label="Next month"
-              >
-                ›
-              </button>
-              {selectedMonthIdx !== CURRENT_MONTH_IDX && (
-                <button
-                  type="button"
-                  className="toggle-btn month-current-btn"
-                  onClick={() => {
-                    setOpenCellKey(null);
-                    setSelectedMonthIdx(CURRENT_MONTH_IDX);
-                  }}
-                >
-                  Current Month
-                </button>
-              )}
-            </div>
-          )}
         </div>
       </div>
 
@@ -2255,56 +1675,51 @@ function TABoard() {
           label="Total Roles"
           value={openPositions.length}
           corner="gold"
-          onClick={() => navigate('/positions')}
+          onClick={() => navigate('/positions-overview')}
         />
-        <StatCard label="Carried Forward" value={carriedForward} corner="leaf" />
         <StatCard
           label="Active (A&P)"
           value={active}
           accent="green"
           corner="gold"
-          onClick={() => navigate('/positions?status=A%26P')}
+          onClick={() => navigate('/positions-overview?status=A%26P')}
         />
         <StatCard
           label="Yet to Activate"
           value={yetToActivate}
           corner="leaf"
-          onClick={() => navigate('/positions?status=Yet%20to%20Activate')}
+          onClick={() => navigate('/positions-overview?status=Yet%20to%20Activate')}
         />
         <StatCard
           label="Fence"
           value={fence}
           accent="purple"
           corner="gold"
-          onClick={() => navigate('/positions?status=Fence')}
+          onClick={() => navigate('/positions-overview?status=Fence')}
         />
         <StatCard
           label="Re-assign"
           value={reassign}
           accent="red"
           corner="leaf"
-          onClick={() => navigate('/positions?flag=reAssign')}
+          onClick={() => navigate('/positions-overview?flag=reAssign')}
         />
       </div>
 
       <div className="taboard-body">
-        {activeView === 'grid' && (
-          <PositionPool
-            positions={positions}
-            navigate={navigate}
-            onPositionClick={setPoolModalPosition}
-          />
-        )}
-
-        {activeView === 'grid' ? (
+        {activeView === 'ranking' ? (
+          <main className="board-main">
+            <RankingBoard tas={taList.length > 0 ? taList : tas} positions={positions} onOpen={setOpenPosition} />
+          </main>
+        ) : (
           <main className="board-main">
             {gridLoading ? (
-              <div className="grid-loading">Loading grid...</div>
+              <Skeleton rows={10} />
             ) : taList.length === 0 ? (
               <div className="grid-no-data">No active TAs found</div>
             ) : (
               <div className="weekly-grid-list">
-                {taList.map((ta, index) => (
+                {shownTas.map((ta, index) => (
                   <TACard
                     key={String(ta._id)}
                     ta={ta}
@@ -2323,10 +1738,11 @@ function TABoard() {
                     onWorkViewChange={handleWorkViewChange}
                     navigate={navigate}
                     workloadCount={workloadByTA[ta._id] ?? 0}
+                    onHide={() => { setOpenCellKey(null); chooseTable(ta, 'hidden'); }}
                     onMoveUp={() => handleMoveTA(index, -1)}
                     onMoveDown={() => handleMoveTA(index, 1)}
                     isFirst={index === 0}
-                    isLast={index === taList.length - 1}
+                    isLast={index === shownTas.length - 1}
                     isReorderPending={reorderTAMutation.isPending}
                     isDragging={draggedTaId === String(ta._id)}
                     isDropTarget={dropTargetId === String(ta._id)}
@@ -2343,46 +1759,50 @@ function TABoard() {
                     }}
                   />
                 ))}
+                {restingTas.length > 0 && (
+                  <div className="resting-tas">
+                    <span>Hidden in {selectedMonth.label.replace(' · Current', '')}:</span>
+                    {restingTas.map(ta => (
+                      <button key={ta._id} type="button" title={`Show the table of ${ta.name}`} onClick={() => chooseTable(ta, 'shown')}>{ta.name}</button>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
-          </main>
-        ) : (
-          <main className="board-main">
-            <ActionBoard
-              positions={positions}
-              tas={taList.length > 0 ? taList : tas}
-              allTAs={tas}
-              onOpenPositionModal={setPoolModalPosition}
-              onUpdatePosition={refreshPositions}
-              onToggleFlag={handleToggleFlag}
-              onReassign={handleReassign}
-            />
           </main>
         )}
       </div>
 
-      <AnimatePresence>
-        {poolModalPosition && (
+      {listOpen && (
+        <FloatingPositions
+          positions={openPositions}
+          tas={tas}
+          canDrop={activeView === 'grid'}
+          onDrop={handleDropPosition}
+          onOpen={setOpenPosition}
+          onClose={() => showList(false)}
+        />
+      )}
+
+        {openPosition && (
           <PositionDetailModal
-            position={positions.find(p => p._id === poolModalPosition._id) || poolModalPosition}
-            onClose={() => setPoolModalPosition(null)}
+            position={positions.find(p => p._id === openPosition._id) || openPosition}
+            onClose={() => setOpenPosition(null)}
             onUpdate={refreshPositions}
             tas={tas}
           />
         )}
-      </AnimatePresence>
 
-      <AnimatePresence>
         {leaveModalOpen && (
-          <LeaveModal
+          <LeaveWindow
             tas={tas}
             onClose={() => setLeaveModalOpen(false)}
             onSave={handleSaveLeave}
-            saving={leaveBulkMutation.isLoading}
+            saving={leaveBulkMutation.isPending}
           />
         )}
-      </AnimatePresence>
     </div>
+    </ProgressContext.Provider>
   );
 }
 
