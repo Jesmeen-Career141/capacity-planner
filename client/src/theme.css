@@ -62,12 +62,15 @@
   flex-shrink: 0;
   box-sizing: border-box;
   width: calc(100% - 2 * var(--app-pad-x));
+  max-width: none; /* as wide as the bar, on every screen */
   padding: 38px var(--page-pad) var(--page-pad);
   border-radius: 28px;
   background-color: #fff;
   box-shadow: 0 0 0 1px rgba(22, 25, 29, 0.04);
 }
 .app-shell > main > :is(.positions, .positions-overview) { flex: 1 0 0; height: auto; min-height: 560px; }
+/* A form is easier to fill in when its lines are not too long */
+.app-shell > main > .new-position > * { max-width: 1120px; margin-inline: auto; }
 /* Today's date, on the tab at the top of the sheet */
 .app-today { position: absolute; top: 47px; left: 50%; z-index: 1; width: 176px; margin: 0; padding: 5px 0 6px; background: var(--color-bg); clip-path: path("M0 0H176C164 0 162 30 146 30H30C14 30 12 0 0 0Z"); color: var(--color-text); font: 500 12.5px/19px var(--font-display); text-align: center; transform: translateX(-50%); }
 
