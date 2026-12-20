@@ -169,6 +169,10 @@
 /* Tabs */
 .it-tabs-header {
   display: flex;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
   gap: 0.5rem;
   border-bottom: 1px solid #e5e7eb;
   margin-bottom: 1.5rem;
@@ -914,3 +918,5 @@
   font-style: italic;
   line-height: 1.35;
 }
+
+.it-said { max-width: 260px; margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--color-text-muted); }

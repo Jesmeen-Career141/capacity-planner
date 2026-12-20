@@ -17,6 +17,9 @@ const {
   getFileBufferFromR2
 } = require('../utils/r2Storage');
 const { syncPositionCvCounts } = require('../utils/cvSync');
+const { requireSetDetails } = require('../utils/setChecks');
+const { describeStep, stepOnPosition } = require('../utils/candidateStep');
+const { Interview } = require('../models/Interview');
 
 const ATTEMPT_TA_POPULATE = [
   { path: 'primaryTA', select: 'name status color' },
@@ -25,7 +28,8 @@ const ATTEMPT_TA_POPULATE = [
 
 const SUBMISSION_TA_POPULATE = [
   { path: 'submittedBy', select: 'name status color' },
-  { path: 'sourcedBy', select: 'name status color' }
+  { path: 'sourcedBy', select: 'name status color' },
+  { path: 'submissionSet', select: 'setNumber sentToClientAt submissionSetId' }
 ];
 
 /**
@@ -363,9 +367,18 @@ async function getSubmissions(req, res) {
       ).catch(() => {});
     }
 
+    const interviews = await Interview.find({ candidateSubmission: { $in: submissions.map(s => s._id) } }).lean();
+    const interviewsBy = new Map();
+    interviews.forEach(i => {
+      const key = String(i.candidateSubmission);
+      interviewsBy.set(key, [...(interviewsBy.get(key) || []), i]);
+    });
+
+    const positionStatus = (await Position.findById(positionId).select('status').lean())?.status;
+
     res.json({
       attempt,
-      submissions
+      submissions: submissions.map(({ lastMove, ...cv }) => ({ ...cv, step: stepOnPosition(describeStep(cv, interviewsBy.get(String(cv._id))), positionStatus) }))
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -441,20 +454,31 @@ async function uploadCvs(req, res, injectedClient = null) {
       return res.status(400).json({ error: 'No files provided for upload.' });
     }
 
+    if (setId !== 'NEW_SET' && !targetSet) {
+      return res.status(400).json({ error: 'Choose the set these CVs belong to.' });
+    }
+    const newSetDate = new Date(req.body?.sentToClientAt || NaN);
+    if (setId === 'NEW_SET') {
+      if (isNaN(newSetDate.getTime())) return res.status(400).json({ error: 'Enter the date these CVs were sent to the client.' });
+      await requireSetDetails({ sentDate: newSetDate, sourcingTAs: validatedSourcedBy ? [validatedSourcedBy] : [] });
+    }
+
     if (setId === 'NEW_SET' && mongoose.Types.ObjectId.isValid(String(position._id))) {
-      const allocation = await SubmissionSet.allocateNextSet(position._id);
+      const allocation = await SubmissionSet.allocateNextSet(
+        position._id,
+        SubmissionSet.parseSetSequence(req.body?.setNumber)
+      );
       allocatedSetSeq = allocation.setSequence;
-      const sentDate = req.body?.sentToClientAt ? new Date(req.body.sentToClientAt) : new Date();
       targetSet = await SubmissionSet.create({
         submissionSetId: allocation.submissionSetId,
         position: position._id,
         jobOrderId: position.jobOrderId || '',
         setNumber: allocation.setNumber,
         setSequence: allocation.setSequence,
-        sentToClientAt: isNaN(sentDate.getTime()) ? new Date() : sentDate,
+        sentToClientAt: newSetDate,
         uploadedAt: new Date(),
         uploadedBy: req.body?.submittedBy || position.assignee || null,
-        sourcingTAs: validatedSourcedBy ? [validatedSourcedBy] : (position.assignee ? [position.assignee] : []),
+        sourcingTAs: [validatedSourcedBy],
         cvCount: 0,
         notes: req.body?.setNotes || '',
         attempt: targetAttempt._id,
@@ -630,7 +654,7 @@ async function uploadCvs(req, res, injectedClient = null) {
     // Partial failure: HTTP 207 Multi-Status
     return res.status(207).json(responsePayload);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(err.statusCode || 500).json({ error: err.message });
   }
 }
 
@@ -940,9 +964,14 @@ async function updateSubmissionStatus(req, res) {
       if (req.body.sourcedBy === null || req.body.sourcedBy === '') {
         submission.sourcedBy = null;
       } else {
-        if (!isTaAssignedToAttempt(req.body.sourcedBy, attempt)) {
+        // The TAs of this round, of the position, or of the set the CV was sent in
+        const [onPosition, inSet] = await Promise.all([
+          Position.exists({ _id: submission.position, $or: [{ assignee: req.body.sourcedBy }, { parallelAssignees: req.body.sourcedBy }] }),
+          submission.submissionSet && SubmissionSet.exists({ _id: submission.submissionSet, sourcingTAs: req.body.sourcedBy })
+        ]);
+        if (!onPosition && !inSet && !isTaAssignedToAttempt(req.body.sourcedBy, attempt)) {
           return res.status(400).json({
-            error: 'Selected sourcing TA is not assigned to this recruitment attempt.'
+            error: 'This TA is not working on this position.'
           });
         }
         submission.sourcedBy = req.body.sourcedBy;

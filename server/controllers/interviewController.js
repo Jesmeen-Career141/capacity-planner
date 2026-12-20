@@ -7,6 +7,9 @@ const Client = require('../models/Client');
 const TA = require('../models/TA');
 const { getNextSequence } = require('../models/ActivityCounter');
 const { syncPositionCvCounts, mapInterviewToOutcome } = require('../utils/cvSync');
+const { describeStep, stepOnPosition, latestInterview, urgency, today } = require('../utils/candidateStep');
+const { moveCandidate } = require('../utils/moveCandidate');
+const { CLOSED_STATUSES } = require('../utils/positionProgress');
 
 const ROUND_SEQUENCE_MAP = {
   'First Round': 1,
@@ -73,10 +76,8 @@ async function syncInterviewToCandidateSubmission(interview, candidateSubDoc = n
         } else {
           candidateSub.isWithdrawn = false;
         }
-        if (mappedOutcome === 'Selected') {
-          candidateSub.isPlaced = true;
-          if (!candidateSub.placementDate) candidateSub.placementDate = new Date();
-        }
+        // Passing the last interview is not a placement yet: the offer comes first
+        if (mappedOutcome === 'Selected' && !candidateSub.offerStatus) candidateSub.offerStatus = 'In approval';
         changed = true;
       }
     }
@@ -159,6 +160,17 @@ exports.getInterviews = async (req, res) => {
     if (status && STATUS_VALUES.includes(status)) query.status = status;
     if (decision && DECISION_VALUES.includes(decision)) query.decision = decision;
 
+    // The one Status filter on the Interviews page
+    const results = {
+      coming: { status: { $in: ['Scheduled', 'Rescheduled'] }, interviewDateStr: { $gte: today() }, decision: { $in: ['Pending', null] } },
+      feedback: { $or: [{ status: 'Completed' }, { status: { $in: ['Scheduled', 'Rescheduled'] }, interviewDateStr: { $lt: today() } }], decision: { $in: ['Pending', null] } },
+      newDate: { $or: [{ status: { $in: ['Cancelled', 'No Show'] } }, { decision: 'Reschedule' }], decision: { $nin: ['Rejected', 'Dropped', 'Shortlisted'] } },
+      passed: { decision: 'Shortlisted' },
+      rejected: { decision: 'Rejected' },
+      withdrew: { $or: [{ status: 'Withdrew' }, { decision: 'Dropped' }] }
+    };
+    if (Object.hasOwn(results, req.query.result)) query.$and = [results[req.query.result]];
+
     // Candidate filter (by ID or name regex)
     if (candidate) {
       if (mongoose.Types.ObjectId.isValid(candidate)) {
@@ -184,7 +196,7 @@ exports.getInterviews = async (req, res) => {
         { interviewId: searchRegex }
       ];
       if (query.$or) {
-        query.$and = [{ $or: query.$or }, { $or: searchConditions }];
+        query.$and = [...(query.$and || []), { $or: query.$or }, { $or: searchConditions }];
         delete query.$or;
       } else {
         query.$or = searchConditions;
@@ -216,7 +228,7 @@ exports.getInterviews = async (req, res) => {
     ]);
 
     res.json({
-      interviews,
+      interviews: await withSteps(interviews),
       total,
       page: pageNum,
       totalPages: Math.ceil(total / limitNum) || 1,
@@ -227,6 +239,91 @@ exports.getInterviews = async (req, res) => {
     res.status(500).json({ error: 'Failed to fetch interviews', details: err.message });
   }
 };
+
+const STEP_FIELDS = 'unverifiedLabel sentToClient submissionSet setNumber clientShortlistStatus clientFeedback interviewOutcome heldRound notAnsweringSince notAnsweringRound notAnsweringNote isWithdrawn withdrawalReason withdrawalExplanation offerStatus offerDate';
+const personKey = (i) => i.candidateSubmission
+  ? String(i.candidateSubmission._id || i.candidateSubmission)
+  : `${i.position?._id || i.position}_${(i.candidateName || '').trim().toLowerCase()}`;
+const groupByPerson = (interviews) => interviews.reduce((map, i) => {
+  const key = personKey(i);
+  return map.set(key, [...(map.get(key) || []), i]);
+}, new Map());
+
+// Adds where the candidate stands now. Earlier rounds only say how that round ended.
+async function withSteps(rows) {
+  const cvIds = rows.map(i => i.candidateSubmission?._id || i.candidateSubmission).filter(Boolean);
+  const alone = rows.filter(i => !i.candidateSubmission);
+  const [cvs, linked, unlinked, positions] = await Promise.all([
+    CandidateSubmission.find({ _id: { $in: cvIds } }).select(STEP_FIELDS).lean(),
+    Interview.find({ candidateSubmission: { $in: cvIds } }).lean(),
+    alone.length ? Interview.find({ candidateSubmission: null, position: { $in: alone.map(i => i.position?._id || i.position) } }).lean() : [],
+    Position.find({ _id: { $in: rows.map(i => i.position?._id || i.position).filter(Boolean) } }).select('status').lean()
+  ]);
+  const statusOf = new Map(positions.map(p => [String(p._id), p.status]));
+  const cvById = new Map(cvs.map(cv => [String(cv._id), cv]));
+  const people = groupByPerson([...linked, ...unlinked]);
+  return rows.map(row => {
+    const key = personKey(row);
+    const all = people.get(key) || [row];
+    const isLatest = String(latestInterview(all)._id) === String(row._id);
+    return { ...row, step: isLatest ? stepOnPosition(describeStep(cvById.get(key), all), statusOf.get(String(row.position?._id || row.position))) : null };
+  });
+}
+
+/**
+ * GET /api/interviews/todo
+ * Everyone the client chose who still needs something from us, on open positions only.
+ */
+exports.getTodo = async (req, res) => {
+  try {
+    const open = await Position.find({ status: { $nin: CLOSED_STATUSES } })
+      .select('position jobOrderId client assignee').populate('client', 'clientName').populate('assignee', 'name').lean();
+    const positions = new Map(open.map(p => [String(p._id), p]));
+    const ids = open.map(p => p._id);
+    const [cvs, interviews] = await Promise.all([
+      CandidateSubmission.find({ position: { $in: ids }, clientShortlistStatus: 'Shortlisted', internalShortlistStatus: { $ne: 'Rejected' } })
+        .select(`${STEP_FIELDS} position clientShortlistDate sourcedBy`).populate('sourcedBy', 'name').lean(),
+      Interview.find({ position: { $in: ids } }).lean()
+    ]);
+    const people = groupByPerson(interviews);
+    const row = (key, name, position, ta, cv, all) => {
+      const step = describeStep(cv, all);
+      const bucket = urgency(step);
+      const p = positions.get(String(position));
+      const latest = latestInterview(all);
+      return bucket && {
+        key, name, step, bucket,
+        cvId: cv?._id || null,
+        interviewId: cv ? null : latest?._id,
+        positionId: p._id, position: p.position, client: p.client?.clientName || '',
+        ta: ta || p.assignee?.name || '',
+        contactNumber: latest?.contactNumber || '',
+        since: step.since || step.date || latest?.decisionDate || latest?.interviewDateStr || cv?.clientShortlistDate || null
+      };
+    };
+    const rows = cvs.map(cv => row(String(cv._id), cv.unverifiedLabel || 'Name not entered', cv.position, cv.sourcedBy?.name, cv, people.get(String(cv._id)) || []));
+    people.forEach((all, key) => {
+      if (!all[0].candidateSubmission) rows.push(row(key, all[0].candidateName, all[0].position, all[0].taName, null, all));
+    });
+    res.json(rows.filter(Boolean));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+};
+
+// POST /api/interviews/:id/step : for an interview (with or without a CV)
+exports.moveInterview = (req, res) => sendMove(res, { interviewId: req.params.id }, req);
+// POST /api/interviews/candidate/:cvId/step : for a CV
+exports.moveCv = (req, res) => sendMove(res, { cvId: req.params.cvId }, req);
+
+async function sendMove(res, target, req) {
+  if (!mongoose.Types.ObjectId.isValid(Object.values(target)[0])) return res.status(404).json({ error: 'Candidate not found.' });
+  try {
+    res.json(await moveCandidate(target, req.body || {}, req.user?.name));
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+}
 
 /**
  * 2. Get Single Interview by ID
@@ -780,7 +877,7 @@ exports.getPositionInterviewTracking = async (req, res) => {
         candidatesDropped,
         candidatesAwaitingDecision
       },
-      interviews
+      interviews: await withSteps(interviews)
     });
   } catch (err) {
     console.error('Error fetching position interview tracking:', err);
@@ -1013,6 +1110,7 @@ exports.getInterviewCalendarEvents = async (req, res) => {
     const events = interviews.map(inv => ({
       id: inv._id,
       interviewId: inv.interviewId,
+      cvId: inv.candidateSubmission?._id || null,
       title: `${inv.candidateName} — ${inv.round} (${inv.jobOrderId})`,
       candidateName: inv.candidateName,
       jobOrderId: inv.jobOrderId,

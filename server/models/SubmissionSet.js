@@ -81,12 +81,49 @@ submissionSetSchema.index({ position: 1, setNumber: 1 }, { unique: true });
 submissionSetSchema.index({ position: 1, sentToClientAt: -1 });
 submissionSetSchema.index({ sourcingTAs: 1 });
 
+const formatSetNumber = (seq) => `Set ${String(seq).padStart(2, '0')}`;
+
 /**
- * Concurrency-safe helper to allocate the next sequential set number for a position.
+ * Reads a set number given as 3, "03" or "Set 03".
+ * Returns null when nothing was given; throws a 400 error when it is not a valid number.
+ */
+submissionSetSchema.statics.parseSetSequence = function(value) {
+  if (value === undefined || value === null || String(value).trim() === '') return null;
+  const match = String(value).trim().match(/^(?:set\s*)?0*([1-9]\d{0,2})$/i);
+  if (!match) {
+    const err = new Error('Set number must be a whole number from 1 to 999 (e.g. 3 or "Set 03").');
+    err.statusCode = 400;
+    throw err;
+  }
+  return Number(match[1]);
+};
+
+/**
+ * Throws a 409 error when another set of this position already uses the number.
+ */
+submissionSetSchema.statics.assertSetSequenceFree = async function(positionId, seq, exceptSetId = null) {
+  const filter = { position: positionId, setSequence: seq };
+  if (exceptSetId) filter._id = { $ne: exceptSetId };
+  if (await this.exists(filter)) {
+    const err = new Error(`${formatSetNumber(seq)} already exists for this position.`);
+    err.statusCode = 409;
+    throw err;
+  }
+};
+
+submissionSetSchema.statics.formatSetNumber = formatSetNumber;
+
+/**
+ * Concurrency-safe helper to allocate a set number for a position.
+ * Without requestedSequence the next sequential number is used. With it, the set gets that
+ * exact number (the one in the email to the client), so sets can be entered in any order.
  * Returns { setSequence, setNumber, submissionSetId }
  */
-submissionSetSchema.statics.allocateNextSet = async function(positionId) {
+submissionSetSchema.statics.allocateNextSet = async function(positionId, requestedSequence = null) {
   const counterName = `submission_set_${positionId}`;
+  if (requestedSequence) {
+    await this.assertSetSequenceFree(positionId, requestedSequence);
+  }
   
   // Initialize counter from existing documents if this is the first time
   const existingCounter = await ActivityCounter.findOne({ name: counterName });
@@ -100,6 +137,16 @@ submissionSetSchema.statics.allocateNextSet = async function(positionId) {
     );
   }
 
+  if (requestedSequence) {
+    // Keep automatic numbering ahead of the highest number in use
+    await ActivityCounter.updateOne({ name: counterName }, { $max: { seq: requestedSequence } });
+    return {
+      setSequence: requestedSequence,
+      setNumber: formatSetNumber(requestedSequence),
+      submissionSetId: await getNextSequence('submissionSetId', 'SET-', 4)
+    };
+  }
+
   // Atomic increment for concurrency safety
   const updated = await ActivityCounter.findOneAndUpdate(
     { name: counterName },
@@ -108,21 +155,23 @@ submissionSetSchema.statics.allocateNextSet = async function(positionId) {
   );
 
   const seq = updated.seq;
-  const setNumber = `Set ${String(seq).padStart(2, '0')}`;
+  const setNumber = formatSetNumber(seq);
   const submissionSetId = await getNextSequence('submissionSetId', 'SET-', 4);
 
   return { setSequence: seq, setNumber, submissionSetId };
 };
 
 /**
- * Recoverable allocation helper: decrements counter if creation completely aborts
+ * Recoverable allocation helper: puts the counter back to the highest remaining set number
+ * if creation completely aborts
  */
 submissionSetSchema.statics.rollbackSetSequence = async function(positionId, allocatedSeq) {
   try {
     const counterName = `submission_set_${positionId}`;
+    const latestSet = await this.findOne({ position: positionId }).sort({ setSequence: -1 }).lean();
     await ActivityCounter.findOneAndUpdate(
       { name: counterName, seq: allocatedSeq },
-      { $inc: { seq: -1 } }
+      { $set: { seq: latestSet ? (latestSet.setSequence || 0) : 0 } }
     );
   } catch (_) {}
 };

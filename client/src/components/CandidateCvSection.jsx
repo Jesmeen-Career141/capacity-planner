@@ -1,41 +1,33 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { Link } from 'react-router-dom';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
-  Plus,
   Lock,
   RotateCcw,
   AlertCircle,
   CheckCircle2,
   X,
-  Target,
   Loader2,
   AlertTriangle,
-  Layers,
-  Calendar,
-  ExternalLink,
-  Trash2
+  Trash2,
+  MoreHorizontal
 } from 'lucide-react';
 import {
   getAttempts,
   createAttempt,
   updateAttempt,
   getSubmissions,
-  uploadCvs,
-  getDownloadUrl,
   deleteSubmission,
-  updateSubmissionStatus,
-  withdrawCandidate
+  updateSubmissionStatus
 } from '../api/cvs';
 import {
   getPositionSets,
-  createSubmissionSet,
-  createSetWithUpload,
   deleteSubmissionSet
 } from '../api/submissionSets';
-import AttemptMetricsCard from './AttemptMetricsCard';
-import CvUploadDropzone from './CvUploadDropzone';
 import CandidatePipeline from './CandidatePipeline';
+import HoldButton from './HoldButton';
+import PositionSets from './PositionSets';
+import NewSetForm from './NewSetForm';
+import Skeleton from './Skeleton';
 import './CandidateCvSection.css';
 
 /**
@@ -48,7 +40,7 @@ export default function CandidateCvSection({ position, tas = [], onUpdate }) {
   const notifyParentAndRefreshCache = useCallback(() => {
     try {
       queryClient.invalidateQueries({ queryKey: ['positions'] });
-      queryClient.invalidateQueries({ queryKey: ['submission-sets'] });
+      queryClient.invalidateQueries({ queryKey: ['results'] });
     } catch (_) {}
     if (typeof onUpdate === 'function') {
       onUpdate();
@@ -67,28 +59,16 @@ export default function CandidateCvSection({ position, tas = [], onUpdate }) {
   const [submissionsError, setSubmissionsError] = useState(null);
 
   // Uploading state
-  const [isUploading, setIsUploading] = useState(false);
   const [uploadFeedback, setUploadFeedback] = useState(null);
 
   // Submission Sets state
   const [positionSets, setPositionSets] = useState([]);
-  const [selectedSetFilter, setSelectedSetFilter] = useState('ALL');
-  const [targetUploadSetId, setTargetUploadSetId] = useState('NEW_SET');
-  const [newSetSentDate, setNewSetSentDate] = useState(() => new Date().toISOString().split('T')[0]);
-  const [creatingEmptySet, setCreatingEmptySet] = useState(false);
+  const [selectedSetId, setSelectedSetId] = useState(null);
+  const menuRef = useRef(null);
+  const downloadRef = useRef(null);
 
   // Create Submission Set modal state
   const [showCreateSetModal, setShowCreateSetModal] = useState(false);
-  const [createSetData, setCreateSetData] = useState({
-    sentToClientAt: new Date().toISOString().split('T')[0],
-    sourcingTAs: [],
-    qualityRating: 'Not Rated',
-    notes: ''
-  });
-  const [createSetFiles, setCreateSetFiles] = useState([]);
-  const [createSetClientErrors, setCreateSetClientErrors] = useState([]);
-  const [createSetServerError, setCreateSetServerError] = useState(null);
-  const [creatingSetWithUpload, setCreatingSetWithUpload] = useState(false);
 
   // Modal dialog states
   const [showTargetModal, setShowTargetModal] = useState(false);
@@ -111,14 +91,6 @@ export default function CandidateCvSection({ position, tas = [], onUpdate }) {
   });
   const [savingTas, setSavingTas] = useState(false);
 
-  const [decisionModalCandidate, setDecisionModalCandidate] = useState(null);
-  const [decisionData, setDecisionData] = useState({
-    status: 'Shortlisted',
-    date: new Date().toISOString().split('T')[0],
-    notes: ''
-  });
-  const [savingDecision, setSavingDecision] = useState(false);
-
   const [deleteModalCandidate, setDeleteModalCandidate] = useState(null);
   const [deletingCandidate, setDeletingCandidate] = useState(false);
 
@@ -128,32 +100,11 @@ export default function CandidateCvSection({ position, tas = [], onUpdate }) {
   const [deletingSet, setDeletingSet] = useState(false);
   const [deleteSetError, setDeleteSetError] = useState(null);
 
-  // Withdrawal modal state
-  const [withdrawalModalCandidate, setWithdrawalModalCandidate] = useState(null);
-  const [withdrawalData, setWithdrawalData] = useState({
-    reason: 'Candidate withdrew',
-    explanation: '',
-    date: new Date().toISOString().split('T')[0]
-  });
-  const [savingWithdrawal, setSavingWithdrawal] = useState(false);
-  const [withdrawalError, setWithdrawalError] = useState(null);
-
   // Safely derive array lists
   const attemptsList = Array.isArray(attempts) ? attempts : [];
   const submissionsList = Array.isArray(submissions) ? submissions : [];
 
-  // Filter submissions by selected submission set if active
-  const displayedSubmissions = useMemo(() => {
-    if (selectedSetFilter === 'ALL') return submissionsList;
-    if (selectedSetFilter === 'UNASSIGNED') {
-      return submissionsList.filter(s => !s.submissionSet && !s.setNumber);
-    }
-    return submissionsList.filter(s =>
-      String(s.submissionSet?._id || s.submissionSet) === String(selectedSetFilter) ||
-      s.setNumber === selectedSetFilter ||
-      s.submissionSetId === selectedSetFilter
-    );
-  }, [submissionsList, selectedSetFilter]);
+  const selectedSet = positionSets.find(s => s._id === selectedSetId) || null;
 
   // Selected attempt derived
   const selectedAttempt = attemptsList.find(a => a?._id === selectedAttemptId) || null;
@@ -208,13 +159,13 @@ export default function CandidateCvSection({ position, tas = [], onUpdate }) {
   }, [loadAttempts]);
 
   // 2. Load candidate submissions when selected attempt changes
-  const loadSubmissions = useCallback(async () => {
+  const loadSubmissions = useCallback(async (quiet = false) => {
     if (!position?._id || !selectedAttemptId) {
       setSubmissions([]);
       setLoadingSubmissions(false);
       return;
     }
-    setLoadingSubmissions(true);
+    if (quiet !== true) setLoadingSubmissions(true);
     setSubmissionsError(null);
     try {
       const res = await getSubmissions(position._id, selectedAttemptId);
@@ -378,210 +329,19 @@ export default function CandidateCvSection({ position, tas = [], onUpdate }) {
     }
   };
 
-  // 5. Handle Upload
-  const handleUploadFiles = async (files) => {
-    if (isReadOnly || !selectedAttempt) return;
-    setIsUploading(true);
-    setUploadFeedback(null);
-
-    const formData = new FormData();
-    files.forEach(file => {
-      formData.append('files', file);
-    });
-    formData.append('attemptId', selectedAttempt._id);
-    if (position?.assignee?._id) {
-      formData.append('submittedBy', position.assignee._id);
-    }
-    if (targetUploadSetId) {
-      formData.append('submissionSetId', targetUploadSetId);
-      if (targetUploadSetId === 'NEW_SET' && newSetSentDate) {
-        formData.append('sentToClientAt', newSetSentDate);
-      }
-    }
-
-    try {
-      const res = await uploadCvs(position._id, formData);
-      const data = res.data;
-
-      // Reload fresh submissions and sets from backend to ensure consistent population
-      await loadSubmissions();
-      await loadPositionSets();
-      if (data?.set?._id) {
-        setTargetUploadSetId(data.set._id);
-      }
-      notifyParentAndRefreshCache();
-
-      setUploadFeedback({
-        successfulCount: data.successful?.length || 0,
-        failedCount: data.failed?.length || 0,
-        failed: data.failed || [],
-        setNumber: data?.set?.setNumber || null
-      });
-    } catch (err) {
-      const responseData = err.response?.data;
-      const failedList = Array.isArray(responseData?.failed) ? responseData.failed : [];
-
-      if (failedList.length > 0) {
-        setUploadFeedback({
-          successfulCount: responseData?.successful?.length || 0,
-          failedCount: failedList.length,
-          failed: failedList
-        });
-      }
-
-      const errorMessage =
-        responseData?.error ||
-        failedList[0]?.error ||
-        err.message ||
-        'File upload failed. Please try again.';
-
-      if (import.meta.env?.DEV) {
-        console.error('[CV Upload Error]', {
-          status: err.response?.status,
-          message: errorMessage,
-          failed: failedList
-        });
-      }
-
-      alert(errorMessage);
-    } finally {
-      setIsUploading(false);
-    }
-  };
-
-  // 5b. Handle Create Submission Set Modal ("+ Create Next Set")
-  const handleOpenCreateSetModal = () => {
-    if (isReadOnly) return;
-    setCreateSetServerError(null);
-    setCreateSetClientErrors([]);
-    setCreateSetFiles([]);
-    setCreateSetData({
-      sentToClientAt: new Date().toISOString().split('T')[0],
-      sourcingTAs: [],
-      qualityRating: 'Not Rated',
-      notes: ''
-    });
-    setShowCreateSetModal(true);
-  };
-
-  const handleAddCreateSetSourcingTA = (taId) => {
-    if (!taId) return;
-    setCreateSetData(prev => {
-      if (prev.sourcingTAs.includes(taId)) return prev;
-      return { ...prev, sourcingTAs: [...prev.sourcingTAs, taId] };
-    });
-  };
-
-  const handleRemoveCreateSetSourcingTA = (taId) => {
-    setCreateSetData(prev => ({
-      ...prev,
-      sourcingTAs: prev.sourcingTAs.filter(id => id !== taId)
-    }));
-  };
-
-  const handleCreateSetFilesChange = (e) => {
-    const fileList = e.target.files;
-    if (!fileList || fileList.length === 0) return;
-    const allowedExts = ['.pdf', '.doc', '.docx'];
-    const allowedMimes = [
-      'application/pdf',
-      'application/msword',
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-    ];
-    const maxBytes = 10 * 1024 * 1024;
-    const valid = [];
-    const errors = [];
-
-    Array.from(fileList).forEach(file => {
-      const ext = '.' + file.name.split('.').pop().toLowerCase();
-      const isExtAllowed = allowedExts.includes(ext);
-      const isMimeAllowed = !file.type || allowedMimes.includes(file.type);
-      if (!isExtAllowed || !isMimeAllowed) {
-        errors.push(`${file.name}: Invalid format. Allowed: PDF, DOC, DOCX.`);
-        return;
-      }
-      if (file.size > maxBytes) {
-        errors.push(`${file.name}: Exceeds 10 MB limit (${(file.size / (1024 * 1024)).toFixed(1)} MB).`);
-        return;
-      }
-      valid.push(file);
-    });
-
-    setCreateSetClientErrors(errors);
-    if (valid.length > 0) {
-      setCreateSetFiles(prev => [...prev, ...valid]);
-    }
-  };
-
-  const handleRemoveCreateSetFile = (index) => {
-    setCreateSetFiles(prev => prev.filter((_, i) => i !== index));
-  };
-
-  const handleSubmitCreateSet = async (e) => {
-    if (e && typeof e.preventDefault === 'function') e.preventDefault();
-    if (!position?._id) return;
-    if (!createSetData.sentToClientAt) {
-      setCreateSetServerError('Please specify the date CVs were sent to the client.');
-      return;
-    }
-    if (createSetFiles.length === 0) {
-      setCreateSetServerError('Please select at least one CV file.');
-      return;
-    }
-
-    setCreatingSetWithUpload(true);
-    setCreateSetServerError(null);
-    setUploadFeedback(null);
-
-    const formData = new FormData();
-    formData.append('positionId', position._id);
-    formData.append('sentToClientAt', createSetData.sentToClientAt);
-    createSetData.sourcingTAs.forEach(id => formData.append('sourcingTAs[]', id));
-    formData.append('sourcingTAs', JSON.stringify(createSetData.sourcingTAs));
-    formData.append('qualityRating', createSetData.qualityRating || 'Not Rated');
-    formData.append('notes', createSetData.notes || '');
-    createSetFiles.forEach(file => {
-      formData.append('files', file);
-    });
-
-    try {
-      const res = await createSetWithUpload(formData);
-      const data = res.data;
-
-      setShowCreateSetModal(false);
-      await Promise.all([loadSubmissions(), loadPositionSets()]);
-      notifyParentAndRefreshCache();
-
-      setUploadFeedback({
-        successfulCount: data?.successful?.length || data?.summary?.succeeded || 0,
-        failedCount: data?.failed?.length || data?.summary?.failed || 0,
-        failed: data?.failed || [],
-        setNumber: data?.set?.setNumber || null
-      });
-    } catch (err) {
-      const respData = err.response?.data;
-      if (respData?.failed && Array.isArray(respData.failed) && respData.failed.length > 0) {
-        const failureDetails = respData.failed.map(f => `${f.fileName}: ${f.error}`).join(' | ');
-        setCreateSetServerError(`${respData.error || 'Upload failed'}: ${failureDetails}`);
-      } else {
-        setCreateSetServerError(respData?.error || err.message || 'Failed to create submission set.');
-      }
-    } finally {
-      setCreatingSetWithUpload(false);
-    }
-  };
-
-  // 6. Handle Download
-  const handleDownloadCv = async (submissionId) => {
-    try {
-      const res = await getDownloadUrl(submissionId);
-      const { downloadUrl } = res.data;
-      if (downloadUrl) {
-        window.open(downloadUrl, '_blank', 'noopener,noreferrer');
-      }
-    } catch (err) {
-      alert(err.response?.data?.error || 'Failed to generate secure download link.');
-    }
+  const handleSetCreated = async (data) => {
+    setShowCreateSetModal(false);
+    // The first set also starts the first round of recruiting
+    if (attemptsList.length === 0) await loadAttempts();
+    await Promise.all([loadSubmissions(true), loadPositionSets()]);
+    notifyParentAndRefreshCache();
+    // Only a problem needs a message: everything else is in the list
+    setUploadFeedback(data?.failed?.length ? {
+      successfulCount: data.successful?.length || 0,
+      failedCount: data.failed.length,
+      failed: data.failed,
+      setNumber: data.set?.setNumber || null
+    } : null);
   };
 
   // 7. Handle Delete
@@ -621,7 +381,7 @@ export default function CandidateCvSection({ position, tas = [], onUpdate }) {
       // Synchronize with server response
       const updated = res.data;
       setSubmissions(prev =>
-        (Array.isArray(prev) ? prev : []).map(s => (s._id === updated._id ? updated : s))
+        (Array.isArray(prev) ? prev : []).map(s => (s._id === updated._id ? { ...updated, step: s.step } : s))
       );
       await loadPositionSets();
       notifyParentAndRefreshCache();
@@ -632,101 +392,10 @@ export default function CandidateCvSection({ position, tas = [], onUpdate }) {
     }
   };
 
-  // 9. Handle Client Decision Confirmation
-  const handleConfirmClientDecision = async () => {
-    if (!decisionModalCandidate || isReadOnly) return;
-    setSavingDecision(true);
-    try {
-      const payload = {
-        sentToClient: true,
-        clientShortlistStatus: decisionData.status,
-        clientShortlistDate: decisionData.date ? new Date(decisionData.date) : new Date(),
-        clientFeedback: decisionData.notes || ''
-      };
-
-      await handleUpdateStatus(decisionModalCandidate._id, payload);
-      setDecisionModalCandidate(null);
-    } finally {
-      setSavingDecision(false);
-    }
-  };
-
-  // 10. Handle Candidate Withdrawal (Phase 2)
-  const handleRequestWithdrawal = (candidate) => {
-    if (isReadOnly || !candidate) return;
-    if (candidate.clientShortlistStatus !== 'Shortlisted') {
-      alert('Withdrawal can only be recorded for candidates whose client decision is Shortlisted.');
-      return;
-    }
-    if (candidate.isWithdrawn) {
-      alert('This candidate has already been marked as withdrawn.');
-      return;
-    }
-    setWithdrawalError(null);
-    setWithdrawalData({
-      reason: 'Candidate withdrew',
-      explanation: '',
-      date: new Date().toISOString().split('T')[0]
-    });
-    setWithdrawalModalCandidate(candidate);
-  };
-
-  const handleConfirmWithdrawal = async () => {
-    if (!withdrawalModalCandidate || isReadOnly) return;
-
-    if (withdrawalData.reason === 'Other' && (!withdrawalData.explanation || !withdrawalData.explanation.trim())) {
-      setWithdrawalError('A brief explanation is required when "Other" is selected as the withdrawal reason.');
-      return;
-    }
-
-    setSavingWithdrawal(true);
-    setWithdrawalError(null);
-
-    // Save previous snapshot for rollback
-    const previous = Array.isArray(submissions) ? [...submissions] : [];
-
-    // Optimistic update
-    setSubmissions(prev =>
-      (Array.isArray(prev) ? prev : []).map(s => {
-        if (s._id !== withdrawalModalCandidate._id) return s;
-        return {
-          ...s,
-          isWithdrawn: true,
-          withdrawalDate: withdrawalData.date ? new Date(withdrawalData.date).toISOString() : new Date().toISOString(),
-          withdrawalReason: withdrawalData.reason,
-          withdrawalExplanation: withdrawalData.reason === 'Other' ? withdrawalData.explanation.trim() : ''
-        };
-      })
-    );
-
-    try {
-      const payload = {
-        withdrawalReason: withdrawalData.reason,
-        withdrawalExplanation: withdrawalData.reason === 'Other' ? withdrawalData.explanation.trim() : '',
-        withdrawalDate: withdrawalData.date || new Date().toISOString().split('T')[0]
-      };
-      const res = await withdrawCandidate(withdrawalModalCandidate._id, payload);
-      const updated = res.data;
-      if (updated && updated._id) {
-        setSubmissions(prev =>
-          (Array.isArray(prev) ? prev : []).map(s => (s._id === updated._id ? updated : s))
-        );
-      }
-      setWithdrawalModalCandidate(null);
-      notifyParentAndRefreshCache();
-    } catch (err) {
-      // Revert on error
-      setSubmissions(previous);
-      const errMsg =
-        err.response?.data?.error ||
-        (err.response?.status === 404
-          ? 'Candidate withdrawal endpoint not found (404). Please ensure the backend server has reloaded with the latest routes.'
-          : err.message) ||
-        'Failed to record candidate withdrawal.';
-      setWithdrawalError(errMsg);
-    } finally {
-      setSavingWithdrawal(false);
-    }
+  const handleMoved = (cvId, step) => {
+    setSubmissions(prev => prev.map(s => (s._id === cvId ? { ...s, step } : s)));
+    loadSubmissions(true);
+    notifyParentAndRefreshCache();
   };
 
   if (loadingAttempts) {
@@ -756,27 +425,11 @@ export default function CandidateCvSection({ position, tas = [], onUpdate }) {
     );
   }
 
-  // Derive TA display names for the selected attempt
-  const resolveTaName = (taRef) => {
-    if (!taRef) return null;
-    if (typeof taRef === 'object' && taRef.name) return taRef.name;
-    const idStr = String(taRef._id || taRef);
-    const found = (Array.isArray(tas) ? tas : []).find(t => String(t._id) === idStr);
-    return found ? found.name : null;
-  };
-
-  const selectedPrimaryTaName = selectedAttempt
-    ? (resolveTaName(selectedAttempt.primaryTA) || position?.assignee?.name || null)
-    : null;
-
-  const rawSupportingTas =
-    selectedAttempt && Array.isArray(selectedAttempt.supportingTAs) && selectedAttempt.supportingTAs.length > 0
-      ? selectedAttempt.supportingTAs
-      : (Array.isArray(position?.parallelAssignees) ? position.parallelAssignees : []);
-
-  const selectedSupportingTaNames = selectedAttempt
-    ? rawSupportingTas.map(resolveTaName).filter(name => name && name !== selectedPrimaryTaName)
-    : [];
+  // Everyone working on this position, on the position itself or in this round of recruiting
+  const positionPeople = [...new Set(
+    [position?.assignee, ...(position?.parallelAssignees || []), selectedAttempt?.primaryTA, ...(selectedAttempt?.supportingTAs || [])]
+      .filter(Boolean).map(ta => String(ta._id || ta))
+  )].map(id => (Array.isArray(tas) ? tas : []).find(ta => String(ta._id) === id)).filter(Boolean);
 
   const effectiveNewAttemptPrimaryId = String(newAttemptData.primaryTA || position?.assignee?._id || '');
   const availableSupportingTasForNew = (Array.isArray(tas) ? tas : []).filter(
@@ -813,117 +466,12 @@ export default function CandidateCvSection({ position, tas = [], onUpdate }) {
     });
   };
 
-  const clientDisplayName = position?.client?.clientName || position?.clientName || '';
-  const positionDisplayName = position?.position || '';
-  const positionOptionLabel = clientDisplayName && positionDisplayName
-    ? `${clientDisplayName} — ${positionDisplayName}`
-    : (positionDisplayName || position?.jobOrderId || 'Position');
-
   return (
     <div className="cv-section-wrapper">
-      {/* Recruitment Cycle Toolbar */}
-      <section className="attempt-nav-bar">
-        {attemptsList.length === 0 ? (
-          <span className="text-muted text-sm italic">No attempts created yet</span>
-        ) : (
-          <select
-            id="attempt-select-input"
-            aria-label="Recruitment attempt"
-            value={selectedAttemptId || ''}
-            onChange={(e) => setSelectedAttemptId(e.target.value)}
-            className="attempt-select"
-          >
-            {attemptsList.map((att) => (
-              <option key={att._id} value={att._id}>
-                Attempt {String(att.attemptNumber).padStart(2, '0')}
-              </option>
-            ))}
-          </select>
-        )}
-
-        <button
-          type="button"
-          className="cv-toolbar-btn cv-toolbar-add-attempt-btn"
-          title="Add a recruitment attempt"
-          onClick={handleOpenNewAttemptModal}
-        >
-          ＋
-        </button>
-
-        {selectedAttempt && (
-          <span
-            className={`attempt-status-badge attempt-status-badge--${selectedAttempt.status.toLowerCase()}`}
-          >
-            {selectedAttempt.status === 'Active' ? '● Active' : selectedAttempt.status}
-          </span>
-        )}
-
-        {selectedAttempt && (selectedPrimaryTaName || selectedSupportingTaNames.length > 0 || (!isReadOnly && tas.length > 0)) && (
-          <div
-            className="ta-names"
-            role={!isReadOnly ? 'button' : undefined}
-            tabIndex={!isReadOnly ? 0 : undefined}
-            title={!isReadOnly ? 'Click to edit assigned TAs' : undefined}
-            onClick={!isReadOnly ? handleOpenEditTasModal : undefined}
-            onKeyDown={!isReadOnly ? (e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                handleOpenEditTasModal();
-              }
-            } : undefined}
-            style={isReadOnly ? { cursor: 'default' } : undefined}
-          >
-            {selectedPrimaryTaName && (
-              <span className="ta-primary">{selectedPrimaryTaName}</span>
-            )}
-            {selectedSupportingTaNames.length > 0 && (
-              <span className="ta-parallel">{selectedSupportingTaNames.join(', ')}</span>
-            )}
-            {!selectedPrimaryTaName && selectedSupportingTaNames.length === 0 && !isReadOnly && (
-              <span className="ta-parallel">Assign TAs</span>
-            )}
-          </div>
-        )}
-
-        <span className="cv-toolbar-spacer" />
-
-        {selectedAttempt && !isReadOnly && (
-          <button
-            type="button"
-            className="cv-toolbar-btn"
-            onClick={handleOpenCreateSetModal}
-          >
-            ＋ Create Next Set
-          </button>
-        )}
-      </section>
-
-      {/* Historical Attempt Read-Only Notice */}
       {isReadOnly && selectedAttempt && (
         <div className="attempt-readonly-banner">
           <Lock size={16} />
-          <div>
-            <strong>Historical Attempt — Read-Only Mode:</strong> Uploading, deleting, target modifications, and status changes are disabled for closed attempts.
-          </div>
-        </div>
-      )}
-
-      {/* No Attempt Empty State */}
-      {attemptsList.length === 0 && (
-        <div className="metrics-hero-card text-center p-8">
-          <Target size={36} className="text-forest-600 mx-auto mb-3" />
-          <h3 className="text-lg font-bold text-gray-800 mb-1">No Recruitment Attempt Active</h3>
-          <p className="text-sm text-gray-500 max-w-md mx-auto mb-4">
-            Recruitment attempts manage candidate CV uploads, required targets, and the 4-stage pipeline. Start Attempt 1 to begin uploading CVs.
-          </p>
-          <button
-            type="button"
-            className="btn-primary inline-flex items-center gap-2"
-            onClick={handleOpenNewAttemptModal}
-          >
-            <Plus size={16} />
-            <span>Start First Recruitment Attempt</span>
-          </button>
+          <div>This is an older, closed round of recruiting. You can look, but not change it.</div>
         </div>
       )}
 
@@ -980,276 +528,71 @@ export default function CandidateCvSection({ position, tas = [], onUpdate }) {
         </div>
       )}
 
-      {/* Metrics Summary Cards */}
-      {selectedAttempt && (
-        <AttemptMetricsCard
-          attempt={selectedAttempt}
+      <div className="cv-top">
+        <PositionSets
+          sets={positionSets}
+          tas={tas}
+          selected={selectedSet}
+          total={submissionsList.filter(s => s.internalShortlistStatus !== 'Rejected').length}
+          canAdd={!isReadOnly || attemptsList.length === 0}
+          onSelect={(set) => setSelectedSetId(set?._id || null)}
+          people={positionPeople}
+          onCreate={() => setShowCreateSetModal(true)}
+          onChanged={async () => {
+            await Promise.all([loadPositionSets(), loadSubmissions(true)]);
+            notifyParentAndRefreshCache();
+          }}
+          onDelete={(set) => {
+            setDeleteSetError(null);
+            setDeleteSetWithCvs(false); // keeping the CVs is the safe choice
+            setDeleteTargetSet(set);
+          }}
+        />
+        {selectedAttempt && (
+          <details className="cv-menu" ref={menuRef} onClick={e => e.target.closest('button') && e.currentTarget.removeAttribute('open')}>
+            <summary aria-label="More for this position" title="More"><MoreHorizontal size={18} /></summary>
+            <div>
+              {attemptsList.length > 1 && (
+                <label>Round of recruiting
+                  <select id="attempt-select-input" value={selectedAttemptId || ''} onChange={e => setSelectedAttemptId(e.target.value)}>
+                    {attemptsList.map(att => <option key={att._id} value={att._id}>{att.attemptNumber}{att.status === 'Active' ? ' (now)' : ''}</option>)}
+                  </select>
+                </label>
+              )}
+              {submissionsList.length > 0 && <button type="button" onClick={() => downloadRef.current?.downloadAll()}>Download all CVs</button>}
+              {!isReadOnly && <button type="button" onClick={handleOpenTargetModal}>Good CVs wanted: {selectedAttempt.requiredGoodCvTarget || 'not set'}</button>}
+              {!isReadOnly && <button type="button" onClick={handleOpenEditTasModal}>TAs for these CVs</button>}
+              <button type="button" onClick={handleOpenNewAttemptModal}>Start recruiting again</button>
+            </div>
+          </details>
+        )}
+      </div>
+
+      {selectedAttempt && (loadingSubmissions ? <Skeleton rows={6} /> : (
+        <CandidatePipeline
+          position={position}
+          selectedAttempt={selectedAttempt}
+          people={positionPeople}
+          sets={positionSets}
+          set={selectedSet}
           submissions={submissionsList}
           isReadOnly={isReadOnly}
-          onEditTarget={handleOpenTargetModal}
+          downloadRef={downloadRef}
+          onUpdateStatus={handleUpdateStatus}
+          onDelete={setDeleteModalCandidate}
+          onMoved={handleMoved}
         />
-      )}
+      ))}
 
-      {/* All Tracked CVs Table & Filters */}
-      {selectedAttempt && (
-        <>
-          {loadingSubmissions ? (
-            <div className="flex-items-center justify-center p-8 text-forest-600 gap-2">
-              <Loader2 size={20} className="animate-spin" />
-              <span>Loading candidate submissions...</span>
-            </div>
-          ) : (
-            <CandidatePipeline
-              position={position}
-              selectedAttempt={selectedAttempt}
-              tas={tas}
-              positionSets={positionSets}
-              submissions={submissionsList}
-              isReadOnly={isReadOnly}
-              target={selectedAttempt?.requiredGoodCvTarget || 0}
-              onUpdateStatus={handleUpdateStatus}
-              onDelete={(cand) => setDeleteModalCandidate(cand)}
-              onDownload={handleDownloadCv}
-              onRequestClientDecisionConfirmation={(cand, defaultStatus = 'Shortlisted') => {
-                setDecisionModalCandidate(cand);
-                const initialStatus =
-                  defaultStatus === 'Rejected' || cand.clientShortlistStatus === 'Rejected'
-                    ? 'Rejected'
-                    : 'Shortlisted';
-                setDecisionData({
-                  status: initialStatus,
-                  date: cand.clientShortlistDate
-                    ? new Date(cand.clientShortlistDate).toISOString().split('T')[0]
-                    : new Date().toISOString().split('T')[0],
-                  notes: cand.clientFeedback || ''
-                });
-              }}
-              onRequestWithdrawal={handleRequestWithdrawal}
-            />
-          )}
-        </>
-      )}
-
-      {/* Create Submission Set Modal ("+ Create Next Set") */}
       {showCreateSetModal && (
-        <div
-          className="cv-submodal-overlay"
-          onClick={() => !creatingSetWithUpload && setShowCreateSetModal(false)}
-        >
-          <div className="cv-submodal cv-create-set-modal" onClick={e => e.stopPropagation()}>
-            <div className="cv-submodal-header">
-              <h3>＋ Create Submission Set</h3>
-              <button
-                type="button"
-                className="modal-close-btn"
-                onClick={() => setShowCreateSetModal(false)}
-                disabled={creatingSetWithUpload}
-              >
-                <X size={18} />
-              </button>
-            </div>
-            <form onSubmit={handleSubmitCreateSet} className="cv-submodal-body">
-              {createSetServerError && (
-                <div className="p-2 bg-red-50 border border-red-200 rounded text-xs text-red-700">
-                  {createSetServerError}
-                </div>
-              )}
-
-              <div className="cv-form-field">
-                <label htmlFor="create-set-position-select">Position / Job Order *</label>
-                <select
-                  id="create-set-position-select"
-                  value={position?._id || ''}
-                  disabled
-                  className="cv-form-input"
-                >
-                  <option value={position?._id || ''}>{positionOptionLabel}</option>
-                </select>
-              </div>
-
-              <div className="cv-form-field">
-                <label htmlFor="create-set-sent-date">Date Sent to Client *</label>
-                <input
-                  id="create-set-sent-date"
-                  type="date"
-                  value={createSetData.sentToClientAt}
-                  onChange={e => setCreateSetData(prev => ({ ...prev, sentToClientAt: e.target.value }))}
-                  className="cv-form-input"
-                  required
-                  disabled={creatingSetWithUpload}
-                />
-                <div className="cv-form-hint">
-                  Actual date the CVs were emailed or transmitted to the client.
-                </div>
-              </div>
-
-              <div className="cv-form-field">
-                <label htmlFor="create-set-upload-date">System Upload Date</label>
-                <input
-                  id="create-set-upload-date"
-                  type="text"
-                  value="Now (auto-timestamped)"
-                  disabled
-                  className="cv-form-input"
-                />
-              </div>
-
-              <div className="cv-form-field">
-                <label htmlFor="create-set-sourcing-tas">Sourcing TAs</label>
-                <select
-                  id="create-set-sourcing-tas"
-                  value=""
-                  onChange={e => handleAddCreateSetSourcingTA(e.target.value)}
-                  className="cv-form-input"
-                  disabled={creatingSetWithUpload}
-                >
-                  <option value="">Select a sourcing TA to add…</option>
-                  {(Array.isArray(tas) ? tas : [])
-                    .filter(t => !createSetData.sourcingTAs.includes(String(t._id)))
-                    .map(t => (
-                      <option key={t._id} value={String(t._id)}>
-                        {t.name}
-                      </option>
-                    ))}
-                </select>
-                {createSetData.sourcingTAs.length > 0 && (
-                  <div className="cv-supporting-tas-selector" style={{ marginTop: '4px' }}>
-                    {createSetData.sourcingTAs.map(id => {
-                      const taObj = (Array.isArray(tas) ? tas : []).find(t => String(t._id) === String(id));
-                      return (
-                        <span key={id} className="cv-ta-chip cv-ta-chip--selected">
-                          <span>{taObj?.name || 'TA'}</span>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveCreateSetSourcingTA(id)}
-                            style={{
-                              background: 'none',
-                              border: 'none',
-                              color: '#14704a',
-                              cursor: 'pointer',
-                              padding: '0 2px',
-                              fontWeight: 700,
-                              lineHeight: 1
-                            }}
-                            title="Remove TA"
-                          >
-                            ×
-                          </button>
-                        </span>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              <div className="cv-form-field">
-                <label htmlFor="create-set-quality">Quality Rating</label>
-                <select
-                  id="create-set-quality"
-                  value={createSetData.qualityRating}
-                  onChange={e => setCreateSetData(prev => ({ ...prev, qualityRating: e.target.value }))}
-                  className="cv-form-input"
-                  disabled={creatingSetWithUpload}
-                >
-                  <option value="Not Rated">Not Rated</option>
-                  <option value="Good">Good</option>
-                  <option value="Optional">Optional</option>
-                </select>
-              </div>
-
-              <div className="cv-form-field">
-                <label htmlFor="create-set-notes">Batch Notes</label>
-                <input
-                  id="create-set-notes"
-                  type="text"
-                  value={createSetData.notes}
-                  onChange={e => setCreateSetData(prev => ({ ...prev, notes: e.target.value }))}
-                  placeholder="Optional notes"
-                  className="cv-form-input"
-                  disabled={creatingSetWithUpload}
-                />
-              </div>
-
-              <div className="cv-form-field">
-                <label htmlFor="create-set-files">CV Files (.pdf, .doc, .docx up to 10MB) *</label>
-                <input
-                  id="create-set-files"
-                  type="file"
-                  multiple
-                  accept=".pdf,.doc,.docx"
-                  onChange={handleCreateSetFilesChange}
-                  className="cv-form-input"
-                  disabled={creatingSetWithUpload}
-                />
-                {createSetClientErrors.length > 0 && (
-                  <div className="cv-upload-errors" style={{ marginTop: '4px' }}>
-                    <ul className="cv-upload-errors-list">
-                      {createSetClientErrors.map((errMsg, idx) => (
-                        <li key={idx}>{errMsg}</li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-                {createSetFiles.length > 0 && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginTop: '4px' }}>
-                    {createSetFiles.map((f, idx) => (
-                      <div
-                        key={idx}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          fontSize: '12px',
-                          padding: '4px 8px',
-                          background: '#f5f8f6',
-                          borderRadius: '4px',
-                          border: '1px solid #d8e4dc'
-                        }}
-                      >
-                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {f.name} ({(f.size / 1024).toFixed(0)} KB)
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveCreateSetFile(idx)}
-                          disabled={creatingSetWithUpload}
-                          style={{
-                            background: 'none',
-                            border: 'none',
-                            color: '#68766e',
-                            cursor: 'pointer',
-                            fontWeight: 700,
-                            padding: '0 4px'
-                          }}
-                        >
-                          ×
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div className="cv-submodal-footer" style={{ margin: '6px -20px -18px', borderBottomLeftRadius: '12px', borderBottomRightRadius: '12px' }}>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => setShowCreateSetModal(false)}
-                  disabled={creatingSetWithUpload}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="btn-primary"
-                  disabled={creatingSetWithUpload}
-                >
-                  {creatingSetWithUpload ? 'Creating...' : 'Create Set'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+        <NewSetForm
+          position={position}
+          people={positionPeople}
+          tas={Array.isArray(tas) ? tas : []}
+          nextNumber={Math.max(0, ...positionSets.map(s => s.setSequence || 0)) + 1}
+          onClose={() => setShowCreateSetModal(false)}
+          onCreated={handleSetCreated}
+        />
       )}
 
       {/* ============================================================
@@ -1521,98 +864,6 @@ export default function CandidateCvSection({ position, tas = [], onUpdate }) {
       )}
 
 
-      {/* 4. Client Decision Modal */}
-      {decisionModalCandidate && (
-        <div className="cv-submodal-overlay" onClick={() => setDecisionModalCandidate(null)}>
-          <div className="cv-submodal" onClick={e => e.stopPropagation()}>
-            <div className="cv-submodal-header">
-              <h3>Record Client Decision</h3>
-              <button
-                type="button"
-                className="modal-close-btn"
-                onClick={() => setDecisionModalCandidate(null)}
-              >
-                <X size={18} />
-              </button>
-            </div>
-            <div className="cv-submodal-body">
-              <p className="text-sm text-gray-700">
-                Select client outcome for <strong>{decisionModalCandidate.unverifiedLabel}</strong>:
-              </p>
-              <div className="cv-decision-options">
-                <label className="cv-decision-option">
-                  <input
-                    type="radio"
-                    name="clientDecision"
-                    value="Shortlisted"
-                    checked={decisionData.status === 'Shortlisted'}
-                    onChange={() => setDecisionData(prev => ({ ...prev, status: 'Shortlisted' }))}
-                  />
-                  <div className="cv-decision-option-content">
-                    <span className="cv-decision-option-title text-forest-700">Client Shortlisted</span>
-                    <span className="cv-decision-option-desc">Candidate accepted and moving forward to client interviews.</span>
-                  </div>
-                </label>
-
-                <label className="cv-decision-option">
-                  <input
-                    type="radio"
-                    name="clientDecision"
-                    value="Rejected"
-                    checked={decisionData.status === 'Rejected'}
-                    onChange={() => setDecisionData(prev => ({ ...prev, status: 'Rejected' }))}
-                  />
-                  <div className="cv-decision-option-content">
-                    <span className="cv-decision-option-title text-red-700">Client Rejected</span>
-                    <span className="cv-decision-option-desc">Client decided not to proceed with this candidate.</span>
-                  </div>
-                </label>
-              </div>
-
-              <div className="cv-form-field mt-2">
-                <label htmlFor="decision-date-input">Client Decision Date:</label>
-                <input
-                  id="decision-date-input"
-                  type="date"
-                  value={decisionData.date}
-                  onChange={e => setDecisionData(prev => ({ ...prev, date: e.target.value }))}
-                  className="cv-form-input"
-                />
-              </div>
-
-              <div className="cv-form-field">
-                <label htmlFor="client-notes-textarea">Client Feedback / Notes (Optional):</label>
-                <textarea
-                  id="client-notes-textarea"
-                  value={decisionData.notes}
-                  onChange={e => setDecisionData(prev => ({ ...prev, notes: e.target.value }))}
-                  rows="2"
-                  placeholder="e.g. Likes domain experience, schedule technical round"
-                  className="cv-form-textarea"
-                />
-              </div>
-            </div>
-            <div className="cv-submodal-footer">
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() => setDecisionModalCandidate(null)}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="btn-primary"
-                onClick={handleConfirmClientDecision}
-                disabled={savingDecision}
-              >
-                {savingDecision ? 'Saving...' : 'Save Decision'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* 5. Delete Confirmation Modal */}
       {deleteModalCandidate && (
         <div className="cv-submodal-overlay" onClick={() => setDeleteModalCandidate(null)}>
@@ -1644,112 +895,9 @@ export default function CandidateCvSection({ position, tas = [], onUpdate }) {
               >
                 Cancel
               </button>
-              <button
-                type="button"
-                className="btn-danger"
-                onClick={handleConfirmDelete}
-                disabled={deletingCandidate}
-              >
-                {deletingCandidate ? 'Deleting...' : 'Delete CV'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 6. Candidate Withdrawal Confirmation Modal (Phase 2) */}
-      {withdrawalModalCandidate && (
-        <div
-          className="cv-submodal-overlay"
-          onClick={() => !savingWithdrawal && setWithdrawalModalCandidate(null)}
-        >
-          <div className="cv-submodal" onClick={e => e.stopPropagation()}>
-            <div className="cv-submodal-header">
-              <h3>Confirm Candidate Withdrawal</h3>
-              <button
-                type="button"
-                className="modal-close-btn"
-                disabled={savingWithdrawal}
-                onClick={() => setWithdrawalModalCandidate(null)}
-              >
-                <X size={18} />
-              </button>
-            </div>
-            <div className="cv-submodal-body">
-              <p className="text-sm text-gray-700">
-                Record withdrawal for client-shortlisted candidate <strong>{withdrawalModalCandidate.unverifiedLabel || 'Candidate'}</strong>:
-              </p>
-              <div className="p-3 bg-amber-50 border border-amber-200 rounded text-xs text-amber-800">
-                This marks the candidate as withdrawn while preserving their CV file, submission record, and client decision history.
-              </div>
-
-              {withdrawalError && (
-                <div className="p-2 bg-red-50 border border-red-200 rounded text-xs text-red-700">
-                  {withdrawalError}
-                </div>
-              )}
-
-              <div className="cv-form-field">
-                <label htmlFor="withdrawal-reason-select">Withdrawal Reason:</label>
-                <select
-                  id="withdrawal-reason-select"
-                  value={withdrawalData.reason}
-                  onChange={e => setWithdrawalData(prev => ({ ...prev, reason: e.target.value }))}
-                  className="cv-form-input"
-                  disabled={savingWithdrawal}
-                >
-                  <option value="Candidate withdrew">Candidate withdrew</option>
-                  <option value="Candidate declined the opportunity">Candidate declined the opportunity</option>
-                  <option value="Candidate no longer available">Candidate no longer available</option>
-                  <option value="Other">Other</option>
-                </select>
-              </div>
-
-              {withdrawalData.reason === 'Other' && (
-                <div className="cv-form-field">
-                  <label htmlFor="withdrawal-explanation-input">Explanation (Required):</label>
-                  <textarea
-                    id="withdrawal-explanation-input"
-                    value={withdrawalData.explanation}
-                    onChange={e => setWithdrawalData(prev => ({ ...prev, explanation: e.target.value }))}
-                    placeholder="Provide a brief explanation for withdrawal..."
-                    rows="2"
-                    className="cv-form-textarea"
-                    disabled={savingWithdrawal}
-                    required
-                  />
-                </div>
-              )}
-
-              <div className="cv-form-field">
-                <label htmlFor="withdrawal-date-input">Withdrawal Date:</label>
-                <input
-                  id="withdrawal-date-input"
-                  type="date"
-                  value={withdrawalData.date}
-                  onChange={e => setWithdrawalData(prev => ({ ...prev, date: e.target.value }))}
-                  className="cv-form-input"
-                  disabled={savingWithdrawal}
-                />
-              </div>
-            </div>
-            <div className="cv-submodal-footer">
-              <button
-                type="button"
-                className="btn-secondary"
-                disabled={savingWithdrawal}
-                onClick={() => setWithdrawalModalCandidate(null)}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="btn-primary btn-warning-action"
-                disabled={savingWithdrawal}
-                onClick={handleConfirmWithdrawal}
-              >
-                {savingWithdrawal ? 'Recording...' : 'Confirm Withdrawal'}
-              </button>
+              <HoldButton onConfirm={handleConfirmDelete} disabled={deletingCandidate}>
+                {deletingCandidate ? 'Deleting…' : 'Hold to delete CV'}
+              </HoldButton>
             </div>
           </div>
         </div>
@@ -1843,21 +991,14 @@ export default function CandidateCvSection({ position, tas = [], onUpdate }) {
               >
                 Cancel
               </button>
-              <button
-                type="button"
-                className="btn-danger"
+              <HoldButton
                 disabled={deletingSet}
-                onClick={async () => {
+                onConfirm={async () => {
                   setDeletingSet(true);
                   setDeleteSetError(null);
                   try {
                     await deleteSubmissionSet(deleteTargetSet._id, { deleteCvs: deleteSetWithCvs });
-                    if (selectedSetFilter === deleteTargetSet._id) {
-                      setSelectedSetFilter('ALL');
-                    }
-                    if (targetUploadSetId === deleteTargetSet._id) {
-                      setTargetUploadSetId('NEW_SET');
-                    }
+                    setSelectedSetId(null);
                     setDeleteTargetSet(null);
                     await Promise.all([loadPositionSets(), loadSubmissions()]);
                     notifyParentAndRefreshCache();
@@ -1869,11 +1010,11 @@ export default function CandidateCvSection({ position, tas = [], onUpdate }) {
                 }}
               >
                 {deletingSet
-                  ? 'Deleting...'
+                  ? 'Deleting…'
                   : (deleteSetWithCvs && deleteTargetSet.cvCount > 0
-                      ? `Delete Set & ${deleteTargetSet.cvCount} CV(s)`
-                      : 'Delete Set')}
-              </button>
+                      ? `Hold to delete set and ${deleteTargetSet.cvCount} CV(s)`
+                      : 'Hold to delete set')}
+              </HoldButton>
             </div>
           </div>
         </div>

@@ -1,0 +1,8 @@
+#root .good-tick, .cv-preview .good-tick { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; gap: 6px; padding: 0; border: 0; background: none; color: #14532D; font: inherit; font-size: 13px; font-weight: 700; text-decoration: none; cursor: pointer; }
+.good-tick i { display: grid; place-items: center; width: 22px; height: 22px; border: 1.5px solid #B7C9BF; border-radius: 50%; background: #fff; color: transparent; transition: background 0.15s, border-color 0.15s, color 0.15s; }
+.good-tick:hover:not(:disabled) i { border-color: #16A34A; color: #16A34A; }
+.good-tick[aria-pressed='true'] i, .good-tick[aria-pressed='true']:hover:not(:disabled) i { border-color: #16A34A; background: #16A34A; color: #fff; }
+.good-tick:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; border-radius: 99px; }
+.good-tick:disabled { cursor: default; }
+.cv-preview .good-tick { padding: 5px 12px 5px 6px; border: 1px solid var(--color-border); border-radius: 99px; }
+.cv-preview .good-tick[aria-pressed='true'] { border-color: #86EFAC; background: #DCFCE7; }

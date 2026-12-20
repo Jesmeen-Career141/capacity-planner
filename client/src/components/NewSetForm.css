@@ -1,0 +1,9 @@
+.cv-submodal.new-set { max-width: 560px; max-height: calc(100dvh - 32px); border-radius: 18px; }
+.new-set > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 18px 16px 4px 22px; }
+.new-set h3 { margin: 0; font-size: 19px; font-weight: 800; }
+.new-set > header p { margin: 2px 0 0; color: var(--color-text-muted); font-size: 13.5px; }
+.new-set-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-height: 0; padding: 12px 22px 18px; overflow-y: auto; }
+.new-set-line { display: grid; grid-template-columns: minmax(0, 1fr) 120px; gap: 12px; }
+.new-set-line label { display: grid; align-content: start; gap: 7px; min-width: 0; font-size: 13px; font-weight: 600; }
+#root .new-set-line input { width: 100%; min-height: 42px; padding: 8px 12px; border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-surface); color: var(--color-text); font: inherit; font-size: 14px; font-weight: 400; }
+.new-set > footer { display: flex; justify-content: flex-end; gap: 10px; padding: 12px 22px; border-top: 1px solid var(--color-border); }

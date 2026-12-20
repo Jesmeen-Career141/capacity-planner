@@ -1,42 +1,74 @@
 import { useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import api from '../api/client';
+import { getToken } from '../auth/token';
 
-export function useLiveRefresh() {
+const RETRY_MS = 3000;
+
+// Listens for "something changed" messages from the server and reloads the data on screen.
+// Uses fetch instead of EventSource because EventSource cannot send the sign-in token.
+export function useLiveRefresh(enabled = true) {
   const queryClient = useQueryClient();
   useEffect(() => {
-    const rawApiUrl = import.meta.env.VITE_API_URL || import.meta.env.VITE_API_BASE_URL || (import.meta.env.DEV ? '' : 'http://localhost:5000');
-    const apiUrl = rawApiUrl ? rawApiUrl.replace(/\/+$/, '') : '';
-    const streamUrl = apiUrl ? `${apiUrl}/api/events/stream` : '/api/events/stream';
+    if (!enabled) return undefined;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let retryTimer = null;
 
-    const refreshPositions = () => queryClient.invalidateQueries({ queryKey: ['positions'] });
-    const refreshAllocations = () => queryClient.invalidateQueries({ queryKey: ['weeklyAllocations'] });
+    const refreshMyWork = () => queryClient.invalidateQueries({ queryKey: ['myWork'] });
+    const refreshPositions = () => {
+      queryClient.invalidateQueries({ queryKey: ['positions'] });
+      refreshMyWork();
+    };
+    const refreshAllocations = () => {
+      queryClient.invalidateQueries({ queryKey: ['weeklyAllocations'] });
+      refreshMyWork();
+    };
 
-    let es = null;
-    let wasDisconnected = false;
-    try {
-      es = new EventSource(streamUrl, { withCredentials: true });
-
-      es.onmessage = (e) => {
-        if (e.data === 'positions') refreshPositions();
-        if (e.data === 'weeklyAllocations') refreshAllocations();
-      };
-
-      es.onerror = () => {
-        // EventSource auto-reconnects on its own
-        wasDisconnected = true;
-      };
+    // Returns false when the person is signed out, so we stop trying
+    const listen = async (isReconnect) => {
+      const res = await fetch(`${api.defaults.baseURL}/events/stream`, {
+        headers: { Authorization: `Bearer ${getToken()}` },
+        signal,
+      });
+      if (res.status === 401 || res.status === 403) return false;
+      if (!res.ok || !res.body) throw new Error('Live updates unavailable');
 
       // Changes made while disconnected were never announced to us, so catch up
-      es.onopen = () => {
-        if (!wasDisconnected) return;
-        wasDisconnected = false;
+      if (isReconnect) {
         refreshPositions();
         refreshAllocations();
-      };
-    } catch (_) {}
+      }
+
+      const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+      let buffer = '';
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) return true;
+        buffer += value;
+        const lines = buffer.split('\n');
+        buffer = lines.pop();
+        for (const line of lines) {
+          if (line === 'data: positions') refreshPositions();
+          if (line === 'data: weeklyAllocations') refreshAllocations();
+        }
+      }
+    };
+
+    const start = async (isReconnect) => {
+      let retry = true;
+      try {
+        retry = await listen(isReconnect);
+      } catch {
+        // connection lost: try again below
+      }
+      if (retry && !signal.aborted) retryTimer = setTimeout(() => start(true), RETRY_MS);
+    };
+    start(false);
 
     return () => {
-      if (es) es.close();
+      controller.abort();
+      clearTimeout(retryTimer);
     };
-  }, [queryClient]);
+  }, [queryClient, enabled]);
 }

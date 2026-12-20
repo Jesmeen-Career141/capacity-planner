@@ -1,0 +1,15 @@
+/* One card per TA, the days from top to bottom. A wider window shows more cards side by side. */
+.week-board { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); align-content: start; align-items: start; gap: 10px; padding: 10px; overflow-y: auto; overscroll-behavior: contain; background: var(--color-tint); }
+.week-board p { margin: 0; padding: 6px 0; color: var(--color-text-muted); font-size: 13px; }
+.week-board section { padding: 12px 14px; border: 1px solid var(--color-border); border-radius: 16px; background: #fff; }
+#root .week-board h3 { position: static; display: block; margin: 0 0 4px; padding: 0; background: none; color: var(--color-text); font-size: 15px; }
+.week-board dl { margin: 0; }
+.week-day { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 8px; padding: 7px 0; border-top: 1px solid var(--color-border); }
+.week-day:first-child { border-top: 0; }
+.week-day dt { padding-top: 5px; color: var(--color-text-muted); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.week-day--today dt { color: var(--color-primary); font-weight: 800; }
+.week-day dd { display: grid; gap: 4px; margin: 0; }
+#root .week-pill { box-sizing: border-box; display: block; width: 100%; min-height: 0; margin: 0; padding: 5px 10px; border: 1px solid transparent; border-radius: 8px; font: 600 12.5px/1.35 var(--font-body); text-align: left; overflow-wrap: anywhere; }
+#root button.week-pill { cursor: pointer; }
+#root .week-pill--add-on { border-color: #DC2626; background: #F7FEE7; color: #14532D; }
+.week-pill--leave { background: color-mix(in srgb, var(--flag-orange) 16%, white); color: var(--flag-orange); }

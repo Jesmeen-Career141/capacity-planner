@@ -95,3 +95,19 @@ export const getEligibleCandidates = async (params = {}) => {
   const res = await api.get('/interviews/eligible-candidates', { params });
   return res.data;
 };
+
+/**
+ * 13. Everyone the client chose who still needs something from us
+ */
+export const getInterviewTodo = async () => {
+  const res = await api.get('/interviews/todo');
+  return res.data;
+};
+
+/**
+ * 14. Move a candidate to the next step. `who` is { cvId } or, for an interview without a CV, { interviewId }
+ */
+export const moveCandidate = async ({ cvId, interviewId }, data) => {
+  const res = await api.post(cvId ? `/interviews/candidate/${cvId}/step` : `/interviews/${interviewId}/step`, data);
+  return res.data;
+};

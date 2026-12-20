@@ -1,0 +1,232 @@
+/* The planner's look, in one place. Loaded last. `#root` makes it win over the older page styles. */
+:root {
+  --color-primary: #0F5A3C;
+  --color-primary-hover: #16805A;
+  --color-bg: #F6F7F9;
+  --color-text: #16191D;
+  --color-text-muted: #5F6672;
+  --color-border: #E5E7EB;
+  --color-tint: #F3F4F6;
+  --color-ink: #16191D; /* chosen tabs and dark headers */
+  --gradient-primary: #0F5A3C;
+
+  --radius: 12px;
+  --shadow-sm: 0 1px 3px rgba(22, 25, 29, 0.10);
+  --shadow-md: 0 1px 2px rgba(22, 25, 29, 0.05), 0 10px 28px -14px rgba(22, 25, 29, 0.20);
+  --shadow-lift: 0 2px 4px rgba(22, 25, 29, 0.06), 0 20px 40px -16px rgba(22, 25, 29, 0.32);
+
+  --font-display: "Poppins", "Segoe UI", sans-serif;
+  --font-body: "Manrope", "Segoe UI", sans-serif;
+}
+
+#root h1, #root h2, #root h3, #root h4 { font-family: var(--font-display); font-weight: 500; letter-spacing: -0.015em; }
+#root h1 { font-size: clamp(24px, 2vw, 32px); font-weight: 400; letter-spacing: -0.03em; color: var(--color-text); }
+
+/* ---------- Page background, top bar and the white page ---------- */
+.app-shell { --page-pad: clamp(14px, 1.6vw, 26px); background: radial-gradient(circle, #DADDE3 1px, transparent 1.3px) 0 0 / 20px 20px, var(--color-bg); }
+/* The page slides under the lower half of the bar, so nothing is cut off in the open. */
+#root .app-navbar {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr; /* the menu is in the exact middle */
+  gap: 20px;
+  min-height: 62px;
+  margin: 14px var(--app-pad-x) 0;
+  padding: 0 14px 0 20px;
+  border-radius: 31px;
+  background: #fff;
+  color: var(--color-text);
+  box-shadow: 0 0 0 1px rgba(22, 25, 29, 0.04), 0 10px 26px -16px rgba(22, 25, 29, 0.35);
+}
+.app-navbar > :last-child { justify-self: end; }
+.app-shell > main { position: relative; margin-top: -31px; padding: 47px 0 16px; }
+/* The scroll bar keeps its own place, so the bar and the page are always equally wide */
+@media (pointer: fine) {
+  #root .app-navbar { margin-right: calc(var(--app-pad-x) + 10px); }
+  .app-shell > main { scrollbar-gutter: stable; }
+}
+.app-brand { display: flex; align-items: center; }
+.app-brand img { display: block; width: auto; height: 46px; }
+.app-nav { display: flex; align-self: stretch; min-width: 0; border-left: 1px solid var(--color-border); overflow-x: auto; }
+.app-nav-link { display: flex; align-items: center; padding: 0 22px; border-right: 1px solid var(--color-border); font-family: var(--font-display); font-size: 14px; color: #3C424C; white-space: nowrap; transition: background 0.15s, color 0.15s; }
+.app-nav-link:hover { color: var(--color-text); background: var(--color-tint); }
+.app-nav-link--active, .app-nav-link--active:hover { color: var(--color-text); font-weight: 500; }
+.app-account { display: flex; align-items: center; gap: 9px; padding: 4px 6px 4px 4px; border: 0; border-radius: 99px; background: transparent; color: var(--color-text); font: 500 13.5px var(--font-display); white-space: nowrap; }
+.app-add { display: grid; place-items: center; width: 38px; height: 38px; padding: 0; border: 0; border-radius: 50%; background: var(--color-tint); color: var(--color-text); }
+.app-add:hover { background: var(--color-border); }
+.app-account:hover { background: var(--color-tint); }
+.app-account b { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--color-ink); color: #fff; font-size: 12px; font-weight: 600; }
+.app-nav-link:focus-visible { outline-offset: -3px !important; }
+
+/* Every page is one white sheet on the dotted background */
+.app-shell > main > :is(.app-page-container, .taboard-page, .positions, .positions-overview, .archive, .clients, .tas, .interview-tracker-container, .new-position) {
+  flex-shrink: 0;
+  box-sizing: border-box;
+  width: calc(100% - 2 * var(--app-pad-x));
+  padding: 38px var(--page-pad) var(--page-pad);
+  border-radius: 28px;
+  background-color: #fff;
+  box-shadow: 0 0 0 1px rgba(22, 25, 29, 0.04);
+}
+.app-shell > main > :is(.positions, .positions-overview) { flex: 1 0 0; height: auto; min-height: 560px; }
+/* Today's date, on the tab at the top of the sheet */
+.app-today { position: absolute; top: 47px; left: 50%; z-index: 1; width: 176px; margin: 0; padding: 5px 0 6px; background: var(--color-bg); clip-path: path("M0 0H176C164 0 162 30 146 30H30C14 30 12 0 0 0Z"); color: var(--color-text); font: 500 12.5px/19px var(--font-display); text-align: center; transform: translateX(-50%); }
+
+/* ---------- Buttons ---------- */
+#root :is(.btn-primary, .btn-secondary, .btn-danger, .toggle-btn, .btn-select-toggle, .pdm-btn) {
+  min-height: 36px;
+  padding: 8px 15px;
+  border-radius: 99px;
+  font-family: var(--font-body);
+  font-size: 13.5px;
+  font-weight: 700;
+  transition: transform 0.12s, box-shadow 0.15s, background 0.15s;
+}
+#root :is(.btn-primary, .pdm-btn--primary, .toggle-btn-active) {
+  border: 1px solid transparent;
+  background: var(--gradient-primary);
+  color: #fff;
+}
+#root .toggle-btn-active { background: var(--color-ink); }
+#root :is(.btn-primary, .pdm-btn--primary):hover:not(:disabled) { background: var(--color-primary-hover); }
+#root :is(.btn-secondary, .toggle-btn:not(.toggle-btn-active), .btn-select-toggle:not(.active), .pdm-btn:not(.pdm-btn--primary)) {
+  border: 1px solid var(--color-border);
+  background: #fff;
+  color: var(--color-text);
+}
+#root :is(.btn-secondary, .toggle-btn:not(.toggle-btn-active), .btn-select-toggle:not(.active), .pdm-btn:not(.pdm-btn--primary)):hover:not(:disabled) { background: var(--color-tint); }
+#root .btn-danger { border: 1px solid transparent; background: #B42318; color: #fff; }
+#root .btn-danger:hover:not(:disabled) { background: #8F1B12; }
+#root :is(button, a, input, select, textarea, summary):focus-visible { outline: 2px solid var(--color-primary-hover); outline-offset: 2px; }
+
+/* ---------- Panels, tables and windows ---------- */
+#root :is(.positions-table-panel, .ta-card, .tb-stat-card, .mywork-panel, .position-card, .ab-ta-panel) {
+  border: 1px solid var(--color-border);
+  border-radius: 24px;
+  box-shadow: var(--shadow-md);
+}
+#root :is(.tb-stat-corner, .tb-stat-glow) { display: none; }
+/* The number cards are one card with thin lines between the numbers */
+#root :is(.tb-stats-row, .results-steps) { gap: 0; overflow: hidden; border: 1px solid var(--color-border); border-radius: 24px; background: #fff; box-shadow: var(--shadow-md); }
+#root :is(.tb-stat-card, .results-steps button) { position: relative; overflow: visible; padding: 16px 24px; border: 0; border-radius: 0; background: none; box-shadow: none; backdrop-filter: none; transform: none; }
+#root :is(.tb-stat-card, .results-steps button)::before { content: ""; position: absolute; top: 22px; bottom: 22px; left: -1px; width: 1px; background: var(--color-border); }
+#root :is(.tb-stat-value, .results-steps strong) { font-size: 32px; font-weight: 500; letter-spacing: -0.03em; }
+#root .tb-stat-label { font-family: var(--font-display); font-size: 11px; font-weight: 500; }
+@media (min-width: 1281px) { #root .tb-stats-row { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+#root .position-card:hover { transform: translateY(-2px); box-shadow: var(--shadow-lift); }
+#root .modal:not(.modal-lg) { max-height: 92dvh; overflow-y: auto; }
+#root .modal { overflow: hidden; border-radius: 22px; box-shadow: 0 40px 90px -30px rgba(22, 25, 29, 0.6); }
+#root .modal-overlay { background: rgba(22, 25, 29, 0.55); backdrop-filter: blur(5px); }
+
+@media (max-width: 720px) {
+  #root .app-navbar { grid-template-columns: 1fr auto; gap: 6px; height: auto; margin-top: 10px; padding: 8px 10px 0 16px; border-radius: 26px; }
+  .app-nav { order: 3; grid-column: 1 / -1; margin: 0 -10px 0 -16px; border-top: 1px solid var(--color-border); border-left: 0; border-radius: 0 0 26px 26px; }
+  .app-nav-link { flex: 1 0 auto; justify-content: center; padding: 11px 14px; }
+  .app-account span, .app-today { display: none; }
+  .app-shell > main > :is(.app-page-container, .taboard-page, .positions, .positions-overview, .archive, .clients, .tas, .interview-tracker-container, .new-position) { padding-top: 18px; border-radius: 22px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #root *, #root *::before, #root *::after { transition: none !important; }
+}
+
+/* ---------- Position page ---------- */
+#root .detail-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 20px; }
+#root .detail-section { min-width: 0; overflow-x: auto; border: 1px solid var(--color-border); border-radius: 18px; box-shadow: var(--shadow-md); }
+#root .detail-row { gap: 12px; }
+@media (max-width: 900px) { #root .detail-grid { grid-template-columns: minmax(0, 1fr); } }
+#root .detail-row :is(.single-dropdown-trigger, .parallel-picker-trigger) { padding: 5px 10px; border: 1px solid var(--color-border); border-radius: 9px; background: #fff; color: var(--color-text); }
+
+/* ---------- The active tab's background slides from tab to tab (TabPill) ---------- */
+#root .has-pill.has-pill { position: relative; isolation: isolate; background: transparent; box-shadow: none; }
+.tab-pill { position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--gradient-primary); }
+.app-nav .tab-pill { border-radius: 0; background: var(--color-tint); box-shadow: inset 0 -2px var(--color-primary); }
+.toggle-btn .tab-pill { background: var(--color-ink); }
+:is(.position-tabs, .results-switch) .tab-pill { background: var(--color-ink); }
+.row-sizes .tab-pill { background: var(--color-surface); box-shadow: var(--shadow-sm); }
+/* Separate rounded tabs, the chosen one is dark */
+#root :is(.position-tabs, .results-switch, .board-views) { gap: 8px; padding: 0; border-radius: 0; background: none; box-shadow: none; }
+#root :is(.position-tab, .results-switch button, .board-views .toggle-btn) { min-height: 36px; padding: 7px 16px; border-radius: 99px; box-shadow: inset 0 0 0 1px var(--color-border); color: var(--color-text); font-family: var(--font-display); font-size: 13px; font-weight: 500; }
+#root :is(.position-tab--active, .results-switch button[aria-pressed=true], .board-views .toggle-btn-active) { background: var(--color-ink); box-shadow: none; color: #fff; }
+.view-toggle-btn .tab-pill { border-radius: 99px; }
+:is(.pos-detail-tab, .it-tab-btn) { position: relative; }
+#root :is(.pos-detail-tab--active, .it-tab-btn--active) { border-bottom-color: transparent; }
+.tab-line { position: absolute; left: 0; right: 0; bottom: -2px; height: 3px; border-radius: 3px; background: var(--color-primary); }
+
+/* ---------- Menus grow from the button that opened them ---------- */
+@keyframes menu-grow { from { opacity: 0; scale: 0.88; } }
+:is(.cell-popover, .header-filter-dropdown, .inline-dropdown-list, .single-dropdown-list, .parallel-picker-list, .app-account-menu) {
+  animation: menu-grow 0.18s cubic-bezier(0.2, 0.9, 0.3, 1.1);
+  transform-origin: top left;
+}
+.app-account-menu { transform-origin: top right; }
+:is(.inline-dropdown-list--up, .single-dropdown-list--up, .parallel-picker-list--up) { transform-origin: bottom left; }
+
+/* ---------- Content fades in where the grey shapes were ---------- */
+@keyframes content-in { from { opacity: 0; } }
+#root :is(.positions, .taboard-page, .tas, .clients, .archive, .results-steps, .results-panel, .rank-grid, .mywork-panel, .it-excel-table-container) { animation: content-in 0.35s ease-out; }
+
+/* ---------- Sections that open and close ---------- */
+:root { interpolate-size: allow-keywords; }
+details::details-content { height: 0; overflow: clip; transition: height 0.28s ease, content-visibility 0.28s allow-discrete; }
+details[open]::details-content { height: auto; }
+
+/* ---------- Forms ---------- */
+.field-problem { display: block; margin-top: 4px; font-size: 12.5px; font-weight: 600; color: #B42318; }
+#root :is(input, select, textarea)[aria-invalid=true] { border-color: #B42318; }
+.form-note { margin: 0 0 16px; font-size: 14px; color: var(--color-text-muted); }
+
+/* ---------- Tables ---------- */
+#root .it-excel-table tbody tr:nth-child(even) { background: transparent; }
+#root :is(.it-excel-table, .clients-table, .tas-table, .results table) tbody tr:hover { background: var(--color-tint); }
+:is(.clients-table, .tas-table, .it-excel-table) { font-variant-numeric: tabular-nums; }
+/* As high as the rest of its row, so the lines between the rows are straight */
+#root td.actions-cell { display: table-cell; white-space: nowrap; }
+#root td.actions-cell button { margin-right: 12px; }
+/* Row buttons appear on the row you are on. Touch screens always show them. */
+@media (hover: hover) {
+  :is(.clients-table, .tas-table) .actions-cell button { opacity: 0; transition: opacity 0.12s; }
+  :is(.clients-table, .tas-table) tr:is(:hover, :focus-within) .actions-cell button { opacity: 1; }
+}
+
+/* ---------- Phones ---------- */
+@media (max-width: 720px) {
+  /* The name stays in view while the table scrolls sideways */
+  #root .positions-table td:is(.td-sticky-1, .td-sticky-2) { position: static; }
+  #root .positions-table th:is(.th-sticky-1, .th-sticky-2) { left: auto !important; z-index: 20; }
+  #root .positions-table :is(.td-sticky-3, .th-sticky-3) { left: 0 !important; }
+  #root :is(.clients-table, .tas-table) :is(th, td):first-child,
+  #root .results table :is(th, td):nth-child(2),
+  #root .it-excel-table :is(th, td):nth-child(3) { position: sticky; left: 0; z-index: 2; background: var(--color-surface); box-shadow: 6px 0 8px -8px rgba(22, 25, 29, 0.5); }
+
+  /* Windows slide up from the bottom */
+  #root :is(.modal-overlay, .cv-submodal-overlay) { align-items: flex-end; padding: 0; }
+  #root :is(.modal, .cv-submodal) { width: 100%; max-width: none; max-height: 92dvh; margin: 0; border-radius: 22px 22px 0 0; box-shadow: 0 60px 0 #fff, 0 -20px 60px -20px rgba(22, 25, 29, 0.5); }
+  #root :is(.modal-overlay, .cv-submodal-overlay) > * { animation: sheet-up 0.42s cubic-bezier(0.2, 1.2, 0.35, 1); }
+}
+@keyframes sheet-up { from { transform: translateY(100%); } }
+
+@media (prefers-reduced-motion: reduce) {
+  #root *, .cell-popover { animation-duration: 0.01ms !important; }
+  details::details-content { transition: none; }
+}
+
+/* ---------- Positions page on phones ---------- */
+@media (max-width: 720px) {
+  #root .positions-header { flex-direction: column; align-items: stretch; gap: 10px; }
+  #root .positions-header .header-actions { flex-wrap: wrap; justify-content: flex-start; }
+  .position-tabs { display: flex; flex-wrap: nowrap; overflow-x: auto; }
+  .pos-detail-tab-bar { overflow-x: auto; }
+  .pos-detail-tab { white-space: nowrap; }
+}
+
+/* ---- Scroll bars: slim and rounded, without arrows or a track; darker while in use ---- */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-button { display: none; }
+::-webkit-scrollbar-thumb { min-height: 36px; border: 2.5px solid transparent; border-radius: 99px; background: rgba(22, 25, 29, 0.22) padding-box; }
+::-webkit-scrollbar-thumb:hover { background-color: rgba(22, 25, 29, 0.42); }
+::-webkit-scrollbar-thumb:active { background-color: rgba(22, 25, 29, 0.55); }
+@supports not selector(::-webkit-scrollbar) {
+  * { scrollbar-width: thin; scrollbar-color: rgba(22, 25, 29, 0.28) transparent; }
+}
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }

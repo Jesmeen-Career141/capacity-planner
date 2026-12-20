@@ -1,0 +1,33 @@
+.todo { display: grid; gap: 14px; margin-top: 14px; min-width: 0; }
+.todo-bar { display: flex; flex-wrap: wrap; gap: 8px; }
+.todo-bar :is(input, select) { min-height: 38px; padding: 7px 11px; border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-surface); color: var(--color-text); font: inherit; font-size: 14px; }
+.todo-bar input { flex: 0 1 320px; min-width: 0; }
+.todo-empty { margin: 0; padding: 30px; text-align: center; color: var(--color-text-muted); }
+.todo-group { border: 1px solid var(--color-border); border-radius: 14px; background: var(--color-surface); overflow: hidden; min-width: 0; }
+#root .todo-group h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 9px; margin: 0; padding: 10px 14px; border-left: 5px solid #9CA3AF; background: var(--color-tint); font-size: 15px; }
+#root .todo-group--today h2 { border-color: #DC2626; }
+#root .todo-group--confirm h2, #root .todo-group--feedback h2 { border-color: #F59E0B; }
+#root .todo-group--arrange h2 { border-color: #9333EA; }
+#root .todo-group--noAnswer h2 { border-color: #EA580C; }
+#root .todo-group--offer h2 { border-color: #16A34A; }
+#root .todo-group--coming h2 { border-color: #2563EB; }
+.todo-group h2 b { padding: 1px 9px; border-radius: 99px; background: var(--color-surface); font-size: 13px; }
+.todo-group h2 small { font-family: var(--font-body); font-size: 13px; font-weight: 500; letter-spacing: 0; color: var(--color-text-muted); }
+.todo-group ul { list-style: none; margin: 0; padding: 0; }
+.todo-group li { display: grid; grid-template-columns: minmax(130px, 1fr) minmax(150px, 1.3fr) minmax(0, 1.7fr) 100px 62px; align-items: center; gap: 12px; min-height: 46px; padding: 5px 14px; border-top: 1px solid var(--color-border); font-size: 14px; }
+.todo-group li:hover { background: #F7FBF9; }
+.todo-who, .todo-job { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.todo-group li small:not(.step-line) { font-size: 12.5px; color: var(--color-text-muted); }
+.todo-job a { font-weight: 600; color: var(--color-text); }
+.todo-job a:hover { color: var(--color-primary); text-decoration: underline; }
+.todo-ta, .todo-waited { font-size: 13px; color: var(--color-text-muted); }
+.todo-waited { text-align: right; white-space: nowrap; }
+.todo-group > button { width: 100%; min-height: 38px; border: 0; border-top: 1px solid var(--color-border); background: transparent; color: var(--color-primary); font: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer; }
+.todo-group > button:hover { background: var(--color-tint); }
+@media (max-width: 760px) {
+  .todo-group li { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; padding: 10px 14px; }
+  .todo-job, .todo-group li .step { grid-column: 1 / -1; }
+  .todo-who { grid-row: 1; }
+  .todo-ta { grid-row: 1; grid-column: 2; }
+  .todo-waited { display: none; }
+}

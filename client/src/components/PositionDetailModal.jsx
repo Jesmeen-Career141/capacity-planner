@@ -1,8 +1,17 @@
 import { useState, useEffect, useMemo } from 'react';
-import { updatePosition } from '../api/positions';
+import { deletePosition, updatePosition } from '../api/positions';
 import { getClients } from '../api/clients';
+import { formatSalary } from '../utils/salaryFormatter';
+import DeleteDialog from './DeleteDialog';
+import SalaryPackagePicker from './SalaryPackagePicker';
+import PositionTeam from './PositionTeam';
 import CandidateCvSection from './CandidateCvSection';
+import JobDescriptionCard from './JobDescriptionCard';
+import TaShares from './TaShares';
+import TabPill from './TabPill';
+import PositionInterviewTrackingSection from './PositionInterviewTrackingSection';
 import PositionActivityHistory from './PositionActivityHistory';
+import DateInput from './DateInput';
 import './PositionDetailModal.css';
 
 const ALL_STATUS_OPTIONS = [
@@ -63,9 +72,20 @@ function buildEditStateFromPosition(position) {
     receivedDate: toDateInputValue(position?.receivedDate || position?.createdAt),
     activatedAt: resolveInitialActivationDate(position),
     activationDateManuallyOverridden: Boolean(position?.activationDateManuallyOverridden),
-    activationDateTouched: false
+    activationDateTouched: false,
+    helpers: (position?.parallelAssignees || []).map(ta => String(ta._id || ta)),
+    expectedCloseDate: toDateInputValue(position?.expectedCloseDate),
+    lsCount: position?.lsCount ?? '',
+    package: null // { salary, packageRange } once changed
   };
 }
+
+// The same colours the TAs have in the tables
+const TA_COLORS = {
+  blue: ['#3b82f6', '#ffffff'], yellow: ['#fde047', '#78350f'], purple: ['#8b5cf6', '#ffffff'],
+  darkGreen: ['#166534', '#ffffff'], lightGreen: ['#4ade80', '#14532d'], lightBlue: ['#7dd3fc', '#0c4a6e'],
+  turquoise: ['#14b8a6', '#ffffff'], pink: ['#ec4899', '#ffffff'], slate: ['#64748b', '#ffffff'], maroon: ['#991b1b', '#ffffff']
+};
 
 const CloseIcon = () => (
   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -83,6 +103,9 @@ export default function PositionDetailModal({ position, onClose, onUpdate, tas =
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState(null);
   const [fetchedClients, setFetchedClients] = useState([]);
+  const [editingPackage, setEditingPackage] = useState(false);
+  const [askDelete, setAskDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     if (Array.isArray(passedClients) && passedClients.length > 0) return;
@@ -178,12 +201,18 @@ export default function PositionDetailModal({ position, onClose, onUpdate, tas =
         payload.activationDateManuallyOverridden = true;
       }
 
+      // The rest is only sent when it was changed
+      const before = buildEditStateFromPosition(position);
+      const helpers = editData.helpers.filter(id => id !== editData.assignee);
+      if (helpers.join() !== before.helpers.join()) payload.parallelAssignees = helpers;
+      if (editData.expectedCloseDate !== before.expectedCloseDate) payload.expectedCloseDate = editData.expectedCloseDate || null;
+      if (String(editData.lsCount) !== String(before.lsCount)) payload.lsCount = editData.lsCount === '' ? null : Number(editData.lsCount);
+      if (editData.package) Object.assign(payload, editData.package);
+
       await updatePosition(position._id, payload);
-      if (typeof onUpdate === 'function') {
-        await onUpdate();
-      }
-      setEditData(prev => ({ ...prev, activationDateTouched: false }));
-      setFeedback({ type: 'success', message: 'Position details saved successfully.' });
+      // Saved: the page behind is brought up to date while the card closes
+      Promise.resolve(onUpdate?.()).catch(() => {});
+      onClose();
     } catch (err) {
       setFeedback({
         type: 'error',
@@ -194,19 +223,37 @@ export default function PositionDetailModal({ position, onClose, onUpdate, tas =
     }
   };
 
+  // Someone who left is not in the TA list any more, but must still be shown here to be taken off
+  const people = [...tas];
+  for (const person of [position?.assignee, ...(position?.parallelAssignees || [])]) {
+    if (person?._id && !people.some(ta => ta._id === person._id)) people.push({ ...person, name: `${person.name} (left)` });
+  }
+  const toggleHelper = (id) => handleChange('helpers', editData.helpers.includes(id)
+    ? editData.helpers.filter(other => other !== id)
+    : [...editData.helpers, id]);
+
+  const handleDelete = async () => {
+    setDeleting(true);
+    try {
+      await deletePosition(position._id);
+      await onUpdate?.();
+      onClose();
+    } catch (err) {
+      setAskDelete(false);
+      setFeedback({ type: 'error', message: err.response?.data?.error || 'The position was not deleted. Please try again.' });
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   const clientName = position.client?.clientName || position.clientName || '';
   const positionTitle = position.position || '';
   const headerHeading = clientName && positionTitle
     ? `${clientName} — ${positionTitle}`
     : (positionTitle || clientName || position.jobOrderId);
-  const headerSubtitle = activeTab === 'cvTracking'
-    ? 'CV Tracking'
-    : activeTab === 'workActivity'
-    ? 'Daily Work & Activity'
-    : 'Position Details';
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
+    <div className="modal-overlay" onClick={e => { if (e.detail < 2) onClose(); }}>
       <div className="modal modal-lg pos-detail-modal" onClick={e => e.stopPropagation()}>
         <div className="modal-header">
           <div>
@@ -216,7 +263,7 @@ export default function PositionDetailModal({ position, onClose, onUpdate, tas =
                 <span className="reactivated-tag" style={{ marginLeft: '10px', fontSize: '12px', verticalAlign: 'middle' }} title="Reactivated Requirement">↻ Reactivated</span>
               )}
             </h2>
-            <div className="pos-detail-header-subtitle">{headerSubtitle}</div>
+            <div className="pos-detail-header-subtitle">{position.jobOrderId}</div>
           </div>
           <button className="modal-close-btn" onClick={onClose} aria-label="Close">
             <CloseIcon />
@@ -229,36 +276,44 @@ export default function PositionDetailModal({ position, onClose, onUpdate, tas =
             onClick={() => setActiveTab('details')}
           >
             Position Details
+            {activeTab === 'details' && <TabPill group="position-window" line />}
+          </button>
+          <button
+            type="button"
+            className={`pos-detail-tab ${activeTab === 'jd' ? 'pos-detail-tab--active' : ''}`}
+            onClick={() => setActiveTab('jd')}
+          >
+            JD
+            {activeTab === 'jd' && <TabPill group="position-window" line />}
           </button>
           <button
             type="button"
             className={`pos-detail-tab ${activeTab === 'cvTracking' ? 'pos-detail-tab--active' : ''}`}
             onClick={() => setActiveTab('cvTracking')}
           >
-            CV Tracking
+            CVs & Sets
+            {activeTab === 'cvTracking' && <TabPill group="position-window" line />}
+          </button>
+          <button
+            type="button"
+            className={`pos-detail-tab ${activeTab === 'interviews' ? 'pos-detail-tab--active' : ''}`}
+            onClick={() => setActiveTab('interviews')}
+          >
+            Interviews
+            {activeTab === 'interviews' && <TabPill group="position-window" line />}
           </button>
           <button
             type="button"
             className={`pos-detail-tab ${activeTab === 'workActivity' ? 'pos-detail-tab--active' : ''}`}
             onClick={() => setActiveTab('workActivity')}
           >
-            Daily Work & Activity
+            History
+            {activeTab === 'workActivity' && <TabPill group="position-window" line />}
           </button>
         </div>
         <div className="modal-body">
           {activeTab === 'details' ? (
             <div className="pdm-details-main">
-              <div className="pdm-intro">
-                <div>
-                  <h2>Position Details</h2>
-                  <p>Update the position information and key dates below.</p>
-                </div>
-                <span className="pdm-status-pill">
-                  <span className="pdm-status-dot" />
-                  <span>Active position</span>
-                </span>
-              </div>
-
               {feedback && (
                 <div className={`pdm-feedback pdm-feedback--${feedback.type}`}>
                   <span>{feedback.message}</span>
@@ -266,7 +321,6 @@ export default function PositionDetailModal({ position, onClose, onUpdate, tas =
               )}
 
               <section className="pdm-card">
-                <h3 className="pdm-card-title">Position information</h3>
                 <div className="pdm-grid">
                   <div className="pdm-field">
                     <label htmlFor="pdm-position-input">Position</label>
@@ -303,19 +357,6 @@ export default function PositionDetailModal({ position, onClose, onUpdate, tas =
                     </select>
                   </div>
                   <div className="pdm-field">
-                    <label htmlFor="pdm-assignee-select">Assignee(s)</label>
-                    <select
-                      id="pdm-assignee-select"
-                      value={editData.assignee}
-                      onChange={e => handleChange('assignee', e.target.value)}
-                    >
-                      <option value="">— Unassigned —</option>
-                      {tas.map(ta => (
-                        <option key={ta._id} value={ta._id}>{ta.name}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="pdm-field">
                     <label htmlFor="pdm-level-select">Level</label>
                     <select
                       id="pdm-level-select"
@@ -339,39 +380,98 @@ export default function PositionDetailModal({ position, onClose, onUpdate, tas =
                       ))}
                     </select>
                   </div>
+                  <div className="pdm-field">
+                    <label htmlFor="pdm-assignee-select">Main TA</label>
+                    <select
+                      id="pdm-assignee-select"
+                      value={editData.assignee}
+                      onChange={e => handleChange('assignee', e.target.value)}
+                    >
+                      <option value="">No main TA</option>
+                      {people.map(ta => (
+                        <option key={ta._id} value={ta._id}>{ta.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="pdm-field pdm-field--wide" role="group" aria-label="Helping TAs">
+                    <label>Helping TAs <small>click to add or remove</small></label>
+                    <div className="pdm-helpers">
+                      {people.filter(ta => ta._id !== editData.assignee).map(ta => {
+                        const on = editData.helpers.includes(String(ta._id));
+                        const [background, color] = TA_COLORS[ta.color] || ['#059669', '#ffffff'];
+                        return (
+                          <button key={ta._id} type="button" aria-pressed={on} style={on ? { background, color, borderColor: background } : undefined} onClick={() => toggleHelper(String(ta._id))}>
+                            {ta.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <div className="pdm-field pdm-field--wide">
+                    <label>Package</label>
+                    {editingPackage ? (
+                      <SalaryPackagePicker
+                        value={position.salary}
+                        legacyText={position.packageRange}
+                        onChange={(salary, packageRange) => handleChange('package', { salary, packageRange })}
+                      />
+                    ) : (
+                      <div className="pdm-package">
+                        <strong>{editData.package?.packageRange || formatSalary(position.salary, position.packageRange) || 'Not added yet'}</strong>
+                        <button type="button" onClick={() => setEditingPackage(true)}>Change</button>
+                      </div>
+                    )}
+                  </div>
+                  {position.lsCount != null && (
+                    <div className="pdm-field">
+                      <label htmlFor="pdm-ls">LS count</label>
+                      <input id="pdm-ls" type="number" min="0" value={editData.lsCount} onChange={e => handleChange('lsCount', e.target.value)} />
+                    </div>
+                  )}
                 </div>
               </section>
 
               <section className="pdm-date-panel">
-                <div className="pdm-date-panel-head">
-                  <strong>Key position dates</strong>
-                </div>
                 <div className="pdm-date-grid">
                   <div className="pdm-field">
                     <label htmlFor="pdm-received-date">Received date</label>
-                    <input
+                    <DateInput
                       id="pdm-received-date"
-                      type="date"
                       value={editData.receivedDate}
                       onChange={e => handleChange('receivedDate', e.target.value)}
                     />
                   </div>
                   <div className="pdm-field">
                     <label htmlFor="pdm-activation-date">Activation date</label>
-                    <input
+                    <DateInput
                       id="pdm-activation-date"
-                      type="date"
                       value={editData.activatedAt}
                       onChange={e => handleActivationDateChange(e.target.value)}
+                    />
+                  </div>
+                  <div className="pdm-field">
+                    <label htmlFor="pdm-close-date">Expected close</label>
+                    <DateInput
+                      id="pdm-close-date"
+                      value={editData.expectedCloseDate}
+                      onChange={e => handleChange('expectedCloseDate', e.target.value)}
                     />
                   </div>
                 </div>
               </section>
             </div>
           ) : activeTab === 'cvTracking' ? (
-            <CandidateCvSection position={position} tas={tas} onUpdate={onUpdate} />
+            <>
+              <div className="pdm-section pdm-section--top"><TaShares positionId={position._id} tas={tas} /></div>
+              <CandidateCvSection position={position} tas={tas} onUpdate={onUpdate} />
+            </>
+          ) : activeTab === 'jd' ? (
+            <div className="pdm-section"><JobDescriptionCard positionId={position._id} canEdit /></div>
+          ) : activeTab === 'interviews' ? (
+            <div className="pdm-section"><PositionInterviewTrackingSection positionId={position._id} /></div>
           ) : (
             <div style={{ padding: '20px 28px' }}>
+              <PositionTeam position={position} tas={tas} />
               <PositionActivityHistory positionId={position._id} jobOrderId={position.jobOrderId} />
             </div>
           )}
@@ -379,6 +479,7 @@ export default function PositionDetailModal({ position, onClose, onUpdate, tas =
         <div className="modal-footer">
           {activeTab === 'details' ? (
             <>
+              <button type="button" className="pdm-btn pdm-btn--delete" onClick={() => setAskDelete(true)}>Delete position</button>
               <button type="button" className="pdm-btn" onClick={handleCancel}>Cancel</button>
               <button type="button" className="pdm-btn pdm-btn--primary" onClick={handleSave} disabled={saving}>
                 {saving ? 'Saving...' : 'Save Changes'}
@@ -389,6 +490,13 @@ export default function PositionDetailModal({ position, onClose, onUpdate, tas =
           )}
         </div>
       </div>
+      {askDelete && (
+        <div onClick={e => e.stopPropagation()}>
+          <DeleteDialog title="Delete position" busy={deleting} onConfirm={handleDelete} onCancel={() => setAskDelete(false)}>
+            <strong>{position.jobOrderId}: {position.position}</strong> will be deleted for good. This cannot be undone.
+          </DeleteDialog>
+        </div>
+      )}
     </div>
   );
 }

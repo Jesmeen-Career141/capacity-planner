@@ -22,9 +22,6 @@ export const closeAttempt = (positionId, attemptId, data) =>
 export const getSubmissions = (positionId, attemptId) =>
   api.get(`/cvs/positions/${positionId}/attempts/${attemptId}/submissions`);
 
-export const uploadCvs = (positionId, formData, config = {}) =>
-  api.post(`/cvs/positions/${positionId}/upload`, formData, config);
-
 export const getDownloadUrl = (submissionId) =>
   api.get(`/cvs/submissions/${submissionId}/download-url`);
 
@@ -42,5 +39,4 @@ export const downloadAllAttemptCvs = (positionId, attemptId) =>
 
 export const withdrawCandidate = (submissionId, data) =>
   api.post(`/cvs/submissions/${submissionId}/withdraw`, data);
-
 

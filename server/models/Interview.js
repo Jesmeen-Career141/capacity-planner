@@ -260,6 +260,11 @@ const interviewSchema = new mongoose.Schema({
     trim: true,
     default: ''
   },
+  // The TA called the candidate, and they said they will attend
+  candidateConfirmed: { type: Boolean, default: false },
+  // What the candidate told the TA after the interview (feedback = what the client said)
+  candidateFeedback: { type: String, trim: true, default: '' },
+  lastMove: { type: mongoose.Schema.Types.Mixed, default: null },
   nextAction: {
     type: String,
     trim: true,

@@ -1,0 +1,23 @@
+.jd-card { padding: 16px 18px; margin-bottom: 16px; border: 1px solid var(--color-border); border-radius: 16px; background: var(--color-surface); min-width: 0; }
+.jd-card header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.jd-card h3 { font-size: 16px; }
+.jd-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.jd-actions > * { display: inline-flex; align-items: center; gap: 6px; }
+.jd-upload { cursor: pointer; position: relative; }
+.jd-upload input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
+.jd-upload:focus-within { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.jd-upload--busy { opacity: .6; }
+.jd-text { margin: 12px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; max-width: 80ch; }
+.jd-note { margin: 12px 0 0; color: var(--color-text-muted); font-size: 14px; }
+.jd-problem { margin: 12px 0 0; color: #9B1C1C; font-size: 14px; }
+.jd-edit { margin-top: 12px; display: grid; gap: 10px; }
+.jd-edit textarea { width: 100%; padding: 12px; border: 1px solid var(--color-border); border-radius: 10px; font: inherit; line-height: 1.5; resize: vertical; }
+.jd-files { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 14px; }
+.jd-file { margin: 0; width: 190px; }
+.jd-file img, .jd-file-box { width: 190px; height: 140px; border-radius: 10px; border: 1px solid var(--color-border); }
+.jd-file img { display: block; object-fit: cover; object-position: top; }
+.jd-file-box { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 10px; text-align: center; font-size: 13px; background: var(--color-tint); color: var(--color-text-muted); }
+.jd-file figcaption { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 4px; font-size: 12px; color: var(--color-text-muted); }
+.jd-file figcaption span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jd-icon { display: inline-flex; padding: 5px; border: 0; border-radius: 7px; background: transparent; color: var(--color-text-muted); }
+.jd-icon:hover { background: var(--color-tint); color: #9B1C1C; }

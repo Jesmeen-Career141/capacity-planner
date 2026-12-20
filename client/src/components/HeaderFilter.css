@@ -1,0 +1,20 @@
+.header-filter-wrap { display: inline-flex; flex-shrink: 0; }
+#root .header-filter-btn { display: inline-flex; align-items: center; gap: 4px; padding: 3px; border: 0; border-radius: 6px; background: transparent; color: var(--color-text-muted); font: inherit; font-size: 12.5px; white-space: nowrap; cursor: pointer; }
+#root .header-filter-btn:hover { background: var(--color-tint); }
+#root .header-filter-btn--active { color: var(--color-primary); }
+#root .header-filter-btn--pill { height: 32px; padding: 0 9px; border: 1px solid var(--color-border); border-radius: 9px; background: #fff; }
+#root .header-filter-btn--pill b { font-weight: 600; color: var(--color-text); }
+#root .header-filter-btn--pill.header-filter-btn--active { border-color: var(--color-primary); background: var(--color-tint); }
+
+.header-filter-dropdown { position: fixed; z-index: 1200; display: flex; flex-direction: column; min-width: 160px; max-width: 280px; padding: 5px; border: 1px solid var(--color-border); border-radius: 12px; background: #fff; box-shadow: var(--shadow-lift); }
+#root .header-filter-search { flex-shrink: 0; width: 100%; height: 34px; margin-bottom: 4px; padding: 0 10px; border: 1px solid var(--color-border); border-radius: 8px; font: inherit; font-size: 13px; }
+#root .header-filter-search:focus { outline: none; border-color: var(--color-primary); }
+.header-filter-options { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; }
+.header-filter-options p { margin: 0; padding: 8px; color: var(--color-text-muted); font-size: 13px; }
+#root .header-filter-option { display: flex; flex-shrink: 0; align-items: center; gap: 7px; min-height: 30px; padding: 4px 10px 4px 5px; border: 0; border-radius: 7px; background: transparent; color: var(--color-text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+#root .header-filter-option:hover { background: var(--color-tint); }
+#root .header-filter-option[aria-pressed=true] { font-weight: 600; }
+.hfo-check { display: inline-flex; flex-shrink: 0; width: 16px; color: var(--color-primary); }
+
+/* A TA's name in their own colour. Always the same width, so a list or column of them lines up. */
+.ta-chip { box-sizing: border-box; flex: 0 1 98px; width: 98px; min-width: 0; overflow: hidden; padding: 2px 7px; border: 1px solid rgba(0, 0, 0, 0.06); border-radius: 99px; font-size: 11.5px; font-weight: 600; line-height: 1.4; text-align: center; text-overflow: ellipsis; white-space: nowrap; }

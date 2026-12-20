@@ -156,6 +156,17 @@ const candidateSubmissionSchema = new mongoose.Schema({
     type: Date,
     default: null
   },
+  // The last interview this person had, when the client arranged it and there is no interview record here
+  heldRound: {
+    type: String,
+    enum: ['First Round', 'Second Round', 'Third Round', 'Final Round', null],
+    default: null
+  },
+
+  // The client chose this person, but they do not pick up our calls. Kept for the round it was about.
+  notAnsweringSince: { type: Date, default: null },
+  notAnsweringRound: { type: String, default: null },
+  notAnsweringNote: { type: String, trim: true, default: null },
 
   // Optional Candidate Note (independent of status, displayed on hover)
   candidateNote: {
@@ -192,6 +203,16 @@ const candidateSubmissionSchema = new mongoose.Schema({
   },
 
   // Workflow Event 6: Candidate Placement
+  // After the last interview: the client's approval, the offer, the answer, the first day
+  offerStatus: {
+    type: String,
+    enum: ['', 'In approval', 'Offered', 'Accepted', 'Declined', 'Joined'],
+    default: ''
+  },
+  offerDate: { type: Date, default: null },
+  joiningDate: { type: Date, default: null },
+  // What was there before the last change of step, so it can be undone
+  lastMove: { type: mongoose.Schema.Types.Mixed, default: null },
   isPlaced: {
     type: Boolean,
     default: false,
@@ -223,11 +244,6 @@ candidateSubmissionSchema.pre('validate', function() {
   // Client shortlist invariant: cannot be evaluated unless sent to client
   if (!this.sentToClient && this.clientShortlistStatus !== 'Pending') {
     this.invalidate('clientShortlistStatus', 'Client shortlist status cannot be evaluated before the CV is sent to the client');
-  }
-
-  // Withdrawal invariant: candidate can only be withdrawn after being client-shortlisted
-  if (this.isWithdrawn && this.clientShortlistStatus !== 'Shortlisted') {
-    this.invalidate('isWithdrawn', 'Candidate can only be withdrawn after being client-shortlisted');
   }
 
   // Withdrawal explanation required when reason is Other
